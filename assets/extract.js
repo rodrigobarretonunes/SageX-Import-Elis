@@ -4,6 +4,7 @@ import {identifyUnit,unitCode,priceMap} from './data.js';
 export const money=v=>{const raw=String(v??'').replace(/[−–]/g,'-').replace(/\s/g,'');const n=raw.includes(',')?raw.replace(/\./g,'').replace(',','.'):raw;return Number(n)||0};
 export const round=v=>Math.round((v+Number.EPSILON)*100)/100;
 export const TOLERANCE=0.021;
+const taxCodeForRate=rate=>Math.abs(rate-10)<0.01?'002':Math.abs(rate-5.5)<0.01?'003':'001';
 
 export const pdlNames={'218273':'AIDER PERPIGNAN - U22','218278':'AIDER LE BOULOU - U21','218279':'AIDER ELNE - U19','218299':'AIDER TREBES - U16','218301':'AIDER VILLENEUVE - U09','218302':'AIDER BEDARIEUX - U03','218306':'AIDER MONTREDON - U15','218308':'AIDER LIMOUX - U14','218310':'AIDER CARCASSONNE','217935':'AIDER - GRABELS PHARMACIE','218053':'AIDER - GRABELS ADMINISTRATIF','218059':'AIDER - GRABELS UAD','218252':"AIDER - CLERMONT L'HERAULT",'218373':'AIDER - GANGES','218374':'AIDER - NIMES','218380':'AIDER - BOUZIGUES','218253':'AIDER - MONTPELLIER FEMMES','218254':'AIDER - MONTPELLIER HOMMES','218284':'AIDER - MONTPELLIER UDM FEMMES','218285':'AIDER - MONTPELLIER UDM HOMMES','218371':'AIDER - ORIENTATION FEMMES','218372':'AIDER - ORIENTATION HOMMES','218187':'AIDER - ST JEAN DE VEDAS - FEMMES','218188':'AIDER - ST JEAN DE VEDAS - HOMMES'};
 
@@ -77,26 +78,32 @@ export function extractHeader(pages){
  let text=null;
  for(const r of [...rows].reverse()){
   const am=tokens(r).filter(t=>MONEY_PART.test(t.text)).map(t=>money(t.text));
-  for(let i=0;i+3<am.length&&!text;i++){const [ht,rate,tva,ttc]=am.slice(i,i+4);if(rate>0&&rate<=25&&ht>0&&Math.abs(round(ht*rate/100)-tva)<=TOLERANCE&&Math.abs(round(ht+tva)-ttc)<=TOLERANCE)text=[ht,tva,ttc,'récapitulatif TVA']}
+  for(let i=0;i+3<am.length&&!text;i++){const [ht,rate,tva,ttc]=am.slice(i,i+4);if(rate>0&&rate<=25&&ht>0&&Math.abs(round(ht*rate/100)-tva)<=TOLERANCE&&Math.abs(round(ht+tva)-ttc)<=TOLERANCE)text=[ht,tva,ttc,'récapitulatif TVA',rate]}
   if(!text){const N='(?:\\d{1,3}(?:[. ]\\d{3})+|\\d+),\\d{2}';const m=r.text.match(new RegExp(`(${N})\\s+(5,50|10,00|20,00|2,10)\\s+(${N})\\s+(${N})`));
-   if(m){const [ht,rate,tva,ttc]=[m[1],m[2],m[3],m[4]].map(money);if(Math.abs(round(ht*rate/100)-tva)<=TOLERANCE&&Math.abs(round(ht+tva)-ttc)<=TOLERANCE)text=[ht,tva,ttc,'récapitulatif TVA']}}
+   if(m){const [ht,rate,tva,ttc]=[m[1],m[2],m[3],m[4]].map(money);if(Math.abs(round(ht*rate/100)-tva)<=TOLERANCE&&Math.abs(round(ht+tva)-ttc)<=TOLERANCE)text=[ht,tva,ttc,'récapitulatif TVA',rate]}}
   if(text)break;
  }
  // 2) Lignes libellées Total HT / TVA / Total TTC ou Net à payer.
  if(!text){
   const pick=rx=>rows.filter(r=>rx.test(r.text)&&!isSubtotal(r.text)).map(r=>amountsOf(r).at(-1)).filter(v=>v!==undefined);
   const hts=pick(/Total\s+(?:HT|Mt\s*HT)\b|Montant\s+HT\b/i),tvas=pick(/\bTVA\b/i),ttcs=pick(/Total\s+TTC|Net\s+à\s+payer|Montant\s+TTC/i);
-  for(const ht of hts)for(const tva of tvas)for(const ttc of ttcs)if(!text&&ht>0&&tva>0&&Math.abs(round(ht+tva)-ttc)<=TOLERANCE)text=[ht,tva,ttc,'libellés Total HT / TVA / TTC'];
+  for(const ht of hts)for(const tva of tvas)for(const ttc of ttcs)if(!text&&ht>0&&tva>0&&Math.abs(round(ht+tva)-ttc)<=TOLERANCE)text=[ht,tva,ttc,'libellés Total HT / TVA / TTC',round(tva/ht*100)];
  }
  // 3) Métadonnées intégrées (~ESKDOC~) : acceptées seulement si HT + TVA = TTC et cohérentes avec le texte visible.
  let metaTriple=null;
  if(meta){const nums=[...meta.matchAll(/~(-?\d+\.\d+)(?=~|$|\s)/g)].map(m=>Number(m[1]));const t=pickTriple(nums);if(t.length===1)metaTriple=t[0]}
- if(text){[out.ht,out.tva,out.ttc]=text;out.source=text[3];
+ if(text){[out.ht,out.tva,out.ttc]=text;out.source=text[3];out.vatRate=text[4]||20;
   if(metaTriple&&(metaTriple[0]!==text[0]||metaTriple[2]!==text[2]))out.warnings.push(`Métadonnées PDF (HT ${metaTriple[0]}, TTC ${metaTriple[2]}) différentes du récapitulatif visible : récapitulatif retenu`)}
- else if(metaTriple){[out.ht,out.tva,out.ttc]=metaTriple;out.source='métadonnées PDF'}
+ else if(metaTriple){[out.ht,out.tva,out.ttc]=metaTriple;out.vatRate=round(out.tva/out.ht*100);out.source='métadonnées PDF'}
  else out.warnings.push('Totaux HT / TVA / TTC non identifiés de façon fiable : à saisir ou vérifier manuellement');
- // Frais hors lignes de livraison compris dans le HT (ex. « Frais impression papier ») : lus sur le talon de la 1re page.
- out.extras=(pages[0]||[]).map(r=>r.text.match(/\b(Frais\s+(?!de\s+recouvrement)[A-Za-zéèêàç' ]{3,40}?)\s+(-?(?:\d{1,3}(?:[. ]\d{3})+|\d+),\d{2})\s*$/i)).filter(Boolean).map(m=>({label:m[1].trim(),amount:money(m[2])}));
+ out.avoir=/\bAVOIR\b/i.test(full);
+ // Frais annexes figurant au talon : recouvrement et impression sont facturés à 0 % de TVA.
+ const extras=new Map();
+ for(const r of pages[0]||[]){
+  const m=r.text.match(/\b(Frais\s+de\s+recouvrement|Frais\s+(?:d['’]impression|impression)\s+papier)\s+(-?(?:\d{1,3}(?:[. ]\d{3})+|\d+),\d{2})\s*$/i);
+  if(m){const recovery=/recouvrement/i.test(m[1]);const key=recovery?'recovery':'printing';extras.set(key,{label:recovery?'Frais de recouvrement':"Frais d'impression",amount:money(m[2]),codeTva:'099',affectsHT:!recovery})}
+ }
+ out.extras=[...extras.values()];
  out.ok=out.ht>0&&Math.abs(round(out.ht+out.tva)-out.ttc)<=TOLERANCE;
  return out;
 }
@@ -107,7 +114,7 @@ export function extractInvoice(pages){
  let unit=null,pdl=null,family=null,mode='articles',awaitName=false,awaiting=null,blankets=[],pending=null,derived=[];
  const first=pages[0]?.map(r=>r.text).join(' ').match(/N° Client\s+(\d{6})/i);if(first&&pdlNames[first[1]])unit=pdlNames[first[1]];
  const ensureUnit=()=>unit||(unit=pdl?`PDL ${pdl}`:'Unité non identifiée');
- const base=(page,extra)=>({taille:'',prix:0,unite:ensureUnit(),code:unitCode.get(unit)||'',page,source:'pdf',status:'verified',reason:'',...extra});
+ const base=(page,extra)=>({taille:'',prix:0,unite:ensureUnit(),code:unitCode.get(unit)||'',codeTva:'001',page,source:'pdf',status:'verified',reason:'',...extra});
  const unitReview=l=>{if(!unitCode.has(l.unite)){l.status='review';l.reason=l.reason||'Unité non identifiée dans le référentiel'}return l};
 
  function emitDerived(){
@@ -196,7 +203,7 @@ const sum=a=>round(a.reduce((s,v)=>s+v,0));
 // Contrôles par unité et global, recalculables à tout moment à partir des lignes courantes.
 export function validateInvoice(inv,target=inv.ht){
  const bySec=(u,secs)=>sum(inv.lines.filter(l=>l.unite===u&&secs.includes(l.section)).map(l=>Number(l.montant)||0));
- const unitNames=[...new Set([...inv.summary.keys(),...inv.lines.map(l=>l.unite)])];
+ const unitNames=[...new Set([...inv.summary.keys(),...inv.lines.filter(l=>l.section!=='frais').map(l=>l.unite)])];
  const units=unitNames.map(u=>{
   const s=inv.summary.get(u);const ls=bySec(u,['linge']),hsg=bySec(u,['habillement','mouvement','ajustement']),extracted=round(ls+hsg);
   const c={unit:u,code:unitCode.get(u)||'',ls,hsg,extracted,expected:s?.total??null,expLs:s?.ls??null,expHsg:s?.hsg??null,diff:0,status:'nosummary',message:'Aucun total dans le récapitulatif : non contrôlé'};
@@ -206,9 +213,9 @@ export function validateInvoice(inv,target=inv.ht){
    c.message=c.status==='ok'?'Conforme au récapitulatif':`Attendu ${s.total.toFixed(2)} € ; extrait ${extracted.toFixed(2)} € ; écart ${c.diff.toFixed(2)} € (${c.diff>0?'lignes manquantes possibles':c.diff<0?'doublons possibles':'ventilation LS / HSG différente'})`+(lsBad?` · LS attendu ${s.ls.toFixed(2)} / extrait ${ls.toFixed(2)}`:'')+(hsgBad?` · HSG attendu ${s.hsg.toFixed(2)} / extrait ${hsg.toFixed(2)}`:'')}
   const h=inv.hsgSubtotal?.get(u);if(h!==undefined&&Math.abs(h-hsg)>TOLERANCE)c.message+=` · Sous-total Habillement PDF ${h.toFixed(2)} € ≠ extrait ${hsg.toFixed(2)} €`;
   return c});
- const extracted=sum(inv.lines.map(l=>Number(l.montant)||0));
+ const extracted=sum(inv.lines.filter(l=>l.affectsHT!==false).map(l=>Number(l.montant)||0));
  const extras=inv.header?.extras||[];const extrasTotal=round(sum(extras.map(e=>e.amount)));
- const diff=target?round(target-extrasTotal-extracted):null;
+ const diff=target?round(target-extracted):null;
  const bad=units.filter(u=>u.status==='diff');
  return {units,badUnits:bad,global:{expected:target||0,extracted,diff,ok:!!target&&Math.abs(diff)<=TOLERANCE,extras,extrasTotal},
   validated:!!target&&Math.abs(diff)<=TOLERANCE&&!bad.length&&(inv.headerOk!==false)&&!inv.lines.some(l=>l.status==='bad')};
@@ -225,11 +232,13 @@ export function applyStatuses(inv){
 
 export function buildInvoice(pages){
  const header=extractHeader(pages);const body=extractInvoice(pages);
- const inv={...body,number:header.number,date:header.date,ht:header.ht,tva:header.tva,ttc:header.ttc,header,headerOk:header.ok,units:[...new Set(body.lines.map(x=>x.unite))],pages};
+ const feeLines=header.extras.map(e=>({unite:'Frais facture',code:'',article:e.label,taille:'',quantite:1,prix:0,montant:e.amount,codeTva:e.codeTva,page:1,source:'pdf',section:'frais',affectsHT:e.affectsHT,...(header.avoir?{exportable:false}:{}),status:'verified',reason:e.affectsHT?'Frais annexe inclus dans le HT du PDF':'Frais annexe hors HT/TVA, ajouté séparément'}));
+ const lines=[...body.lines,...feeLines].map(l=>l.section==='frais'?l:{...l,codeTva:taxCodeForRate(header.vatRate||20),...(header.avoir?{exportable:false}:{})});
+ const inv={...body,lines,number:header.number,date:header.date,ht:header.ht,tva:header.tva,ttc:header.ttc,avoir:header.avoir,header,headerOk:header.ok,units:[...new Set(body.lines.map(x=>x.unite))],pages};
  inv.validation=applyStatuses(inv);return inv;
 }
 
 export function toCsv(lines){
- const rows=[['Unité','Code','Article','Taille','Quantité','PU HT','Montant HT','Confiance','Page','Motif'],...lines.map(l=>[l.unite,l.code,l.article,l.taille,l.quantite,l.prix,l.montant,l.status,l.page,l.reason])];
+ const rows=[['Unité','Code','Article','Taille','Quantité','PU HT','Montant HT','Confiance','Page','Motif','Code TVA'],...lines.filter(l=>l.exportable!==false).map(l=>[l.unite,l.code,l.article,l.taille,l.quantite,l.prix,l.montant,l.status,l.page,l.reason,l.codeTva||'001'])];
  return '\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(';')).join('\r\n');
 }

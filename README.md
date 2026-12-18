@@ -12,6 +12,8 @@
 - PDF.js inclus localement dans `assets/vendor` pour l'extraction du texte avec coordonnées.
 - Lecture des articles, tailles, quantités, tarifs et montants sur les factures ELIS de structure connue ; valeurs non confirmées en orange.
 - Champs d'en-tête, filtrage par unité, corrections manuelles, visualisation du PDF, contrôle de l'écart et export **CSV de contrôle**.
+- Le CSV conserve les colonnes existantes et ajoute `Code TVA` : `001` (20 %), `002` (10 %), `003` (5,5 %) ; les lignes séparées « Frais de recouvrement » et « Frais d'impression » utilisent `099` (0 %).
+- Les factures « AVOIR » sont identifiées par une étiquette et ne peuvent pas être exportées.
 - Référentiel des 28 noms d'unités et 13 tarifs dans `assets/data.js`.
 - OCR Tesseract.js de secours : bouton OCR page. Il requiert une connexion Internet pour charger la bibliothèque et les modèles de langue. Il produit du texte à vérifier, sans modifier automatiquement les montants.
 

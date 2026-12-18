@@ -130,9 +130,10 @@ test('pas de lignes reconnues : le total HT global ne peut pas être validé',()
  const inv=buildInvoice([[R([40,'Texte quelconque'])]]);assert.equal(inv.lines.length,0);assert.equal(inv.validation.validated,false);
 });
 
-test('CSV : BOM UTF-8, séparateur point-virgule, colonnes existantes',()=>{
- const csv=toCsv(build().lines);assert.ok(csv.startsWith('\ufeff"Unité";"Code";"Article";"Taille";"Quantité";"PU HT";"Montant HT";"Confiance";"Page";"Motif"'));
+test('CSV : BOM UTF-8, séparateur point-virgule, colonnes existantes et code TVA',()=>{
+ const csv=toCsv(build().lines);assert.ok(csv.startsWith('\ufeff"Unité";"Code";"Article";"Taille";"Quantité";"PU HT";"Montant HT";"Confiance";"Page";"Motif";"Code TVA"'));
  assert.ok(csv.includes('"AIDER - MONTPELLIER FEMMES";"U02";"Récapitulatif des mouvements";"";"1";"54.26";"54.26"'));
+ assert.ok(csv.includes('"Récapitulatif des mouvements"')&&csv.endsWith('"001"'));
  assert.equal(money('−1.234,50'),-1234.5);
 });
 
@@ -149,4 +150,40 @@ test('sous-total Linge unique pour toute la section : montant par unité reconst
  const ls=buildInvoice(pages).lines.filter(l=>l.section==='linge');
  assert.deepEqual(ls.map(l=>[l.quantite,l.montant]),[[29,21.05],[18,35.13]]);
  assert.ok(ls.every(l=>/sous-total PDF 56.18/.test(l.reason)));
+});
+
+test('frais annexes : ligne distincte, code TVA 099 et HT contrôlé selon le montant facturé',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578']),
+  R([40,'4 969,84'],[300,'20,00'],[400,'993,97'],[500,'5 963,81']),
+  R([40,'Montant EUR 602,72 DE FACTURE Hab. Service Groupé 468,93 Frais de recouvrement 40,00']),
+  R([40,'Montant EUR 1.856,26 DE FACTURE Hab. Service Groupé 1.543,88 Frais impression papier 3,00']),
+ ]]);
+ const fees=inv.lines.filter(l=>l.section==='frais');
+ assert.deepEqual(fees.map(l=>[l.article,l.montant,l.codeTva,l.affectsHT]),[
+  ['Frais de recouvrement',40,'099',false],
+  ["Frais d'impression",3,'099',true],
+ ]);
+ assert.equal(inv.validation.global.extracted,3);
+ assert.ok(toCsv(fees).includes('"Frais de recouvrement"'));
+ assert.ok(toCsv(fees).includes('"099"'));
+});
+
+test('avoir : tagué comme avoir, sans lignes exportables',()=>{
+ const inv=buildInvoice([[R([40,'AVOIR N° 2612801-75076'])]]);
+ assert.equal(inv.avoir,true);
+ assert.ok(inv.lines.every(l=>l.exportable===false));
+ assert.equal(toCsv(inv.lines).split('\r\n').length,1);
+});
+
+test('code TVA des lignes articles suit les taux 20 %, 10 % et 5,5 %',()=>{
+ const invoiceAtRate=(rate,tva,ttc)=>buildInvoice([[
+  ...unitHead('218253','AIDER - MONTPELLIER FEMMES'),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  hab('Tunique F Trendy bl canard CP','L',1,'0,390','1,00'),
+  R([200,'100,00'],[300,rate],[400,tva],[500,ttc]),
+ ]]);
+ assert.equal(invoiceAtRate('20,00','20,00','120,00').lines[0].codeTva,'001');
+ assert.equal(invoiceAtRate('10,00','10,00','110,00').lines[0].codeTva,'002');
+ assert.equal(invoiceAtRate('5,50','5,50','105,50').lines[0].codeTva,'003');
 });
