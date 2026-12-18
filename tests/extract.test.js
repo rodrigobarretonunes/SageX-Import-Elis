@@ -135,3 +135,18 @@ test('CSV : BOM UTF-8, séparateur point-virgule, colonnes existantes',()=>{
  assert.ok(csv.includes('"AIDER - MONTPELLIER FEMMES";"U02";"Récapitulatif des mouvements";"";"1";"54.26";"54.26"'));
  assert.equal(money('−1.234,50'),-1234.5);
 });
+
+test('sous-total Linge unique pour toute la section : montant par unité reconstitué et confirmé',()=>{
+ const adj=(l,a)=>R([40,l],[300,'01/10/2026'],[400,'4'],[520,'0,500'],[600,a]);
+ const pages=[[
+  R([40,'Abonnement Linge Service Mensuel Mois de Novembre 2026']),
+  ...unitHead('218252',"AIDER - CLERMONT L'HERAULT"),
+  blanket(29,'0,500','63,05'),adj('Retrait','-42,00'),
+  ...unitHead('218059','AIDER - GRABELS UAD'),
+  blanket(18,'0,500','39,13'),adj('Retrait','-4,00'),
+  R([40,'Sous total HT en EUR'],[600,'56,18']),
+ ]];
+ const ls=buildInvoice(pages).lines.filter(l=>l.section==='linge');
+ assert.deepEqual(ls.map(l=>[l.quantite,l.montant]),[[29,21.05],[18,35.13]]);
+ assert.ok(ls.every(l=>/sous-total PDF 56.18/.test(l.reason)));
+});
