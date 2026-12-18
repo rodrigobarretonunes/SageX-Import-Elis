@@ -1,0 +1,33 @@
+# Import Factures ELIS - prototype GitHub Pages
+
+## Mise en ligne
+1. Décompresser le ZIP.
+2. Créer un dépôt GitHub **privé** si disponible selon votre abonnement et la politique informatique de votre organisation. Ne publier **aucune facture** ni export de données dans le dépôt.
+3. Déposer `index.html` et le dossier `assets` à la racine du dépôt.
+4. Dans GitHub : Settings > Pages > Build and deployment > Deploy from a branch > main / root > Save.
+5. Ouvrir l'adresse GitHub Pages du dépôt. Les fichiers PDF restent sur le poste, traités par JavaScript.
+
+## Fonctionnement actuel
+- Drag and drop de plusieurs PDF ; un badge par facture.
+- PDF.js inclus localement dans `assets/vendor` pour l'extraction du texte avec coordonnées.
+- Lecture des articles, tailles, quantités, tarifs et montants sur les factures ELIS de structure connue ; valeurs non confirmées en orange.
+- Champs d'en-tête, filtrage par unité, corrections manuelles, visualisation du PDF, contrôle de l'écart et export **CSV de contrôle**.
+- Référentiel des 28 noms d'unités et 13 tarifs dans `assets/data.js`.
+- OCR Tesseract.js de secours : bouton OCR page. Il requiert une connexion Internet pour charger la bibliothèque et les modèles de langue. Il produit du texte à vérifier, sans modifier automatiquement les montants.
+
+## Limites importantes
+- **Prototype à valider** : l'extraction de certaines lignes et des couvertures peut être incomplète. Le contrôle de l'écart HT et la vérification visuelle sont obligatoires.
+- Le modèle d'import Sage X3 (POHFL2 ou autre modèle de facture) n'est pas encore confirmé : **aucun TXT Sage X3 n'est généré**.
+- Aucun stockage permanent : actualiser la page efface les données de la session.
+- Les PDF non textuels nécessitent l'OCR manuel de secours ; les résultats OCR ne sont pas convertis automatiquement en lignes comptables.
+- Le tarif fourni pour Tunique F Trendy (0,37) diffère des PDF (0,39) ; le tarif PDF est prioritaire.
+- Ne pas mettre les documents d'entreprise sur GitHub, même dans le dépôt source. Vérifier l'autorisation de l'entreprise avant la publication.
+
+## Développement
+- `assets/parser.js` : extraction et interprétation PDF.
+- `assets/data.js` : référentiel unités, codes, tarifs.
+- `assets/app.js` : interface, corrections, contrôle et export.
+- `assets/style.css` : esthétique.
+- `assets/vendor/pdf.mjs`, `pdf.worker.mjs` : Mozilla PDF.js.
+
+Le site est statique et n'exige pas de backend. L'ouverture directe du fichier HTML via `file://` peut bloquer les modules JavaScript ; utiliser GitHub Pages ou un serveur statique local autorisé.
