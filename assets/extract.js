@@ -1,10 +1,10 @@
 // Logique d'extraction pure (sans PDF.js ni DOM) : testable avec Node et réutilisée par parser.js.
-import {identifyUnit,unitCode,priceMap} from './data.js';
+import {identifyUnit,unitCode,priceMap,x3Products} from './data.js';
 
 export const money=v=>{const raw=String(v??'').replace(/[−–]/g,'-').replace(/\s/g,'');const n=raw.includes(',')?raw.replace(/\./g,'').replace(',','.'):raw;return Number(n)||0};
 export const round=v=>Math.round((v+Number.EPSILON)*100)/100;
 export const TOLERANCE=0.021;
-const taxCodeForRate=rate=>Math.abs(rate-10)<0.01?'002':Math.abs(rate-5.5)<0.01?'003':'001';
+const taxCodeForRate=rate=>Math.abs(rate-20)<0.01?'001':Math.abs(rate-10)<0.01?'002':Math.abs(rate-5.5)<0.01?'003':'';
 
 export const pdlNames={'218273':'AIDER PERPIGNAN - U22','218278':'AIDER LE BOULOU - U21','218279':'AIDER ELNE - U19','218299':'AIDER TREBES - U16','218301':'AIDER VILLENEUVE - U09','218302':'AIDER BEDARIEUX - U03','218306':'AIDER MONTREDON - U15','218308':'AIDER LIMOUX - U14','218310':'AIDER CARCASSONNE','217935':'AIDER - GRABELS PHARMACIE','218053':'AIDER - GRABELS ADMINISTRATIF','218059':'AIDER - GRABELS UAD','218252':"AIDER - CLERMONT L'HERAULT",'218373':'AIDER - GANGES','218374':'AIDER - NIMES','218380':'AIDER - BOUZIGUES','218253':'AIDER - MONTPELLIER FEMMES','218254':'AIDER - MONTPELLIER HOMMES','218284':'AIDER - MONTPELLIER UDM FEMMES','218285':'AIDER - MONTPELLIER UDM HOMMES','218371':'AIDER - ORIENTATION FEMMES','218372':'AIDER - ORIENTATION HOMMES','218187':'AIDER - ST JEAN DE VEDAS - FEMMES','218188':'AIDER - ST JEAN DE VEDAS - HOMMES'};
 
@@ -71,8 +71,10 @@ export function extractHeader(pages){
  const meta=full.match(/~ESKDOC~[^\n]*/)?.[0]||'';
  out.number=meta.match(/~ESKDOC~([^~]+)~/)?.[1]||full.match(/\b\d{7}-\d{5,6}\b/)?.[0]||'';
  const metaDate=meta.match(/(\d{4})-(\d{2})-(\d{2})/);
+ const invoiceRow=out.number&&rows.find(r=>r.text.includes(out.number));
+ const invoiceDate=invoiceRow?invoiceRow.text.slice(invoiceRow.text.indexOf(out.number)+out.number.length).match(/\b(\d{2})\/(\d{2})\/(20\d{2})/):null;
  const labelled=full.match(/Date\s+(?:de\s+(?:la\s+)?)?facture\D{0,15}(\d{2})\/(\d{2})\/(20\d{2})/i)||full.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/);
- out.date=metaDate?metaDate.slice(1).join(''):labelled?labelled.slice(1).reverse().join(''):'';
+ out.date=metaDate?metaDate.slice(1).join(''):invoiceDate?invoiceDate.slice(1).reverse().join(''):labelled?labelled.slice(1).reverse().join(''):'';
 
  // 1) Récapitulatif de TVA : HT | taux | TVA | TTC sur une même ligne.
  let text=null;
@@ -232,7 +234,12 @@ export function applyStatuses(inv){
 
 export function buildInvoice(pages){
  const header=extractHeader(pages);const body=extractInvoice(pages);
- const feeLines=header.extras.map(e=>({unite:'Frais facture',code:'',article:e.label,taille:'',quantite:1,prix:0,montant:e.amount,codeTva:e.codeTva,page:1,source:'pdf',section:'frais',affectsHT:e.affectsHT,...(header.avoir?{exportable:false}:{}),status:'verified',reason:e.affectsHT?'Frais annexe inclus dans le HT du PDF':'Frais annexe hors HT/TVA, ajouté séparément'}));
+ const invoiceUnits=[...new Set(body.lines.map(l=>l.unite))];
+ const feeLines=header.extras.flatMap(e=>{
+  if(!invoiceUnits.length)return [{unite:'Unité non identifiée',code:'',article:e.label,taille:'',quantite:1,prix:0,montant:e.amount,codeTva:e.codeTva,page:1,source:'pdf',section:'frais',affectsHT:e.affectsHT,status:'review',reason:'Frais global sans unité pour la répartition'}];
+  const cents=Math.round(e.amount*100),sign=Math.sign(cents),absolute=Math.abs(cents),base=Math.floor(absolute/invoiceUnits.length),remainder=absolute%invoiceUnits.length;
+  return invoiceUnits.map((unite,i)=>({unite,code:unitCode.get(unite)||'',article:e.label,taille:'',quantite:1,prix:0,montant:sign*(base+(i<remainder?1:0))/100,codeTva:e.codeTva,page:1,source:'pdf',section:'frais',affectsHT:e.affectsHT,...(header.avoir?{exportable:false}:{}),status:unitCode.has(unite)?'verified':'review',reason:`Frais répartis entre ${invoiceUnits.length} unités ; TVA 0 %`}));
+ });
  const lines=[...body.lines,...feeLines].map(l=>l.section==='frais'?l:{...l,codeTva:taxCodeForRate(header.vatRate||20),...(header.avoir?{exportable:false}:{})});
  const inv={...body,lines,number:header.number,date:header.date,ht:header.ht,tva:header.tva,ttc:header.ttc,avoir:header.avoir,header,headerOk:header.ok,units:[...new Set(body.lines.map(x=>x.unite))],pages};
  inv.validation=applyStatuses(inv);return inv;
@@ -241,4 +248,74 @@ export function buildInvoice(pages){
 export function toCsv(lines){
  const rows=[['Unité','Code','Article','Taille','Quantité','PU HT','Montant HT','Confiance','Page','Motif','Code TVA'],...lines.filter(l=>l.exportable!==false).map(l=>[l.unite,l.code,l.article,l.taille,l.quantite,l.prix,l.montant,l.status,l.page,l.reason,l.codeTva||'001'])];
  return '\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(';')).join('\r\n');
+}
+
+const x3Category=line=>{
+ const article=String(line.article||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
+ if(line.section==='frais'||/FRAIS (?:DE RECOUVREMENT|D'IMPRESSION)/.test(article))return 'FRAIS';
+ if(line.section==='mouvement'||/RECAPITULATIF DES MOUVEMENTS|TRANSPORT/.test(article))return 'TRANSPORT';
+ if(/COUVERTURE/.test(article))return 'COUVERTURE';
+ if(/BLOUSE/.test(article))return 'BLOUSE';
+ if(/PANTALON|^PANT\./.test(article))return 'PANTALON';
+ if(/TUNIQUE/.test(article))return /POP|POP LIFE/.test(article)?'TUNIQUE POP':/TRENDY/.test(article)?'TUNIQUE TRENDY':null;
+ return null;
+};
+
+const frMonths=['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+const centAmount=n=>(Math.round((Number(n)||0)*100)/100).toFixed(2);
+const x3Amount=n=>(Math.round((Number(n)||0)*1000)/1000).toFixed(3);
+
+function x3Site(inv){
+ const units=inv.units||[];
+ const codes=units.map(u=>unitCode.get(u)).filter(Boolean);
+ const gcs=units.some(u=>/GCS HELP/i.test(u));
+ if(gcs)return {site:'GCSHF',description:'Tenues GCS HELP'};
+ const regions=new Set();
+ if(units.some(u=>/AIDER\s+[12]\b|AL[ÈE]S/i.test(u))||codes.some(c=>['U10','U25'].includes(c)))regions.add('nimes');
+ if(codes.some(c=>['U22','U21','U19','U16','U09','U03','U15','U14','U13'].includes(c)))regions.add('narbonne');
+ if(codes.some(c=>['SPH','U07-00-C2','U07-10','U26','U05','U02','U06','U12','U04'].includes(c)))regions.add('stcesaire');
+ if(regions.size!==1)return {site:'SIEGE',description:'',error:regions.size?'A fatura contém unidades de regiões diferentes; a descrição do TXT não pode ser inferida.':'Região do site não identificada nas unidades da fatura.'};
+ const month=String(inv.date||'').match(/^\d{8}$/);
+ if(!month)return {site:'SIEGE',description:'',error:'Data da fatura inválida: impossível determinar o mês seguinte para a descrição.'};
+ const date=new Date(Date.UTC(Number(inv.date.slice(0,4)),Number(inv.date.slice(4,6)),1));
+ const next=frMonths[date.getUTCMonth()];
+ const region=[...regions][0];
+ return {site:'SIEGE',description:`Tenues Elis ${region==='nimes'?'Nimes':region==='narbonne'?'Narbonne':'St Cesaire'} ${next}`};
+}
+
+export function toX3Txt(inv,overrides={}){
+ if(inv.avoir||String(overrides.avoir||'').trim().toLowerCase()==='true')return {text:'',errors:['Facture AVOIR : export Sage X3 désactivé.'],valid:false};
+ const errors=[];
+ const date=String(overrides.date??inv.date??'').replace(/\D/g,'');
+ if(!/^\d{8}$/.test(date))errors.push('Date invalide : format AAAAMMJJ attendu.');
+ const number=String(overrides.number??inv.number??'').trim();
+ if(!number)errors.push('Número de fatura não identificado.');
+ const ht=Number(String(overrides.ht??inv.ht??'').replace(',','.'));
+ const tva=Number(String(overrides.tva??inv.tva??'').replace(',','.'));
+ if(!Number.isFinite(ht)||ht<=0)errors.push('Total HT absent ou invalide.');
+ if(!Number.isFinite(tva)||tva<0)errors.push('Total TVA absent ou invalide.');
+ const site=x3Site({...inv,date});
+ if(site.error)errors.push(site.error);
+ const groups=new Map();
+ for(const line of inv.lines.filter(l=>l.exportable!==false)){
+  const category=x3Category(line);
+  const code=category&&x3Products.find(([name])=>name===category)?.[1];
+  const unit=line.code||unitCode.get(line.unite)||'';
+  const tax=line.codeTva||'';
+  if(!code){errors.push(`Article sans correspondance Sage X3 : ${line.article} (${line.unite}).`);continue}
+  if(!unit){errors.push(`Code unité absent : ${line.unite}.`);continue}
+  if(!['001','002','003','099'].includes(tax)){errors.push(`Code TVA Sage X3 absent ou non pris en charge : ${line.article} (${line.unite}).`);continue}
+  if(line.status==='bad'||line.status==='review')errors.push(`Ligne à vérifier avant le TXT : ${line.article} / ${line.unite}.`);
+  const key=[line.unite,unit,code,tax,line.section==='frais'?line.article:''].join('|');
+  const existing=groups.get(key);
+  if(existing){existing.quantity+=Number(line.quantite)||0;existing.amount+=Number(line.montant)||0}
+  else groups.set(key,{unite:line.unite,unit,product:code,quantity:Number(line.quantite)||0,amount:Number(line.montant)||0,tax});
+ }
+ if(!groups.size)errors.push('Aucune ligne Sage X3 reconnue.');
+ if(Number.isFinite(ht)&&ht>0&&!validateInvoice(inv,ht).validated)errors.push('Facture non réconciliée : corrigez les valeurs avant de générer le TXT.');
+ const description=String(overrides.description||site.description).trim();
+ if(!description)errors.push('Description de facture manquante.');
+ const header=['E',site.site,'FASPS','',date,'1000001186','F01','4','1000001186',date,'VIR30',number,description,'EUR','1','FRA','1','',centAmount(ht),centAmount(ht),centAmount(tva),'SA','SC','RC','PRO','','','',''].join(';');
+ const details=[...groups.values()].map((line,i)=>['L',String((i+1)*1000),line.product,String(Math.round(line.quantity)),line.unit,x3Amount(line.amount),'1',line.tax].join(';'));
+ return {text:[header,...details,'L;'].join('\r\n'),errors,valid:errors.length===0};
 }

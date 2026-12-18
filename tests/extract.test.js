@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {buildInvoice,extractHeader,validateInvoice,toCsv,row,money} from '../assets/extract.js';
+import {buildInvoice,extractHeader,validateInvoice,toCsv,toX3Txt,row,money} from '../assets/extract.js';
 import {invoicePages,summaryPage,R,blanket,heading,hab,unitHead} from './fixtures.js';
 
 const find=(inv,unit,section,article)=>inv.lines.filter(l=>l.unite===unit&&l.section===section&&(!article||l.article===article));
@@ -16,7 +16,7 @@ test('index.html charge un script dont tous les imports existent (sensible à la
  const visit=f=>{if(seen.has(f)||f.includes('vendor'))return;seen.add(f);assert.ok(fs.readdirSync(path.dirname(f)).includes(path.basename(f)),'fichier manquant : '+f);
   for(const m of fs.readFileSync(f,'utf8').matchAll(/(?:from\s*|import\()\s*'(\.[^']+)'/g))visit(path.resolve(path.dirname(f),m[1]))};
  visit(path.join(root,entry));
- for(const id of ['drop','files','cards','progress'])assert.ok(html.includes(`id="${id}"`));
+ for(const id of ['drop','files','cards','progress','preview','exportX3'])assert.ok(html.includes(`id="${id}"`));
 });
 
 test('en-tête : HT / TVA / TTC lus tels quels (facture 2612801-320410)',()=>{
@@ -41,6 +41,14 @@ test('en-tête : métadonnées erronées ne priment pas sur le récapitulatif vi
 test('en-tête : métadonnées cohérentes utilisées si le texte ne donne rien',()=>{
  const h=extractHeader([[R([40,'~ESKDOC~2612801-320410~FAC~2026-10-30~EUR~x~4969.84~993.97~5963.81'])]]);
  assert.deepEqual([h.ht,h.tva,h.ttc,h.source],[4969.84,993.97,5963.81,'métadonnées PDF']);
+});
+
+test('en-tête : prioriza a data junto ao número da fatura, não uma data posterior de movimento',()=>{
+ const h=extractHeader([[
+  R([40,'3901/218273 Client 2603901-331578 30/10/202614/12/2026']),
+  R([40,'Retrait 01/10/2026 -154,00']),
+ ]]);
+ assert.equal(h.date,'20261030');
 });
 
 test('en-tête : montants non fiables → à vérifier, rien d\'inventé',()=>{
@@ -186,4 +194,88 @@ test('code TVA des lignes articles suit les taux 20 %, 10 % et 5,5 %',()=>{
  assert.equal(invoiceAtRate('20,00','20,00','120,00').lines[0].codeTva,'001');
  assert.equal(invoiceAtRate('10,00','10,00','110,00').lines[0].codeTva,'002');
  assert.equal(invoiceAtRate('5,50','5,50','105,50').lines[0].codeTva,'003');
+});
+
+test('TXT Sage X3 : entête fixe, agrégation produit/unité, CRLF et ligne finale L;',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'4,60'],[300,'20,00'],[400,'0,92'],[500,'5,52']),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  ...unitHead('218253','AIDER - MONTPELLIER FEMMES'),
+  hab('Tunique F MC Pop Life blc can navy','S',2,'0,370','2,00'),
+  hab('Tunique H MC Pop Life blc bleucan','M',3,'0,370','2,58'),
+  hab('Blouse H ML Normandie Blc PC','01',1,'0,320','0,01'),
+  ...unitHead('218254','AIDER - MONTPELLIER HOMMES'),
+  hab('Tunique H Trendy blc PC','L',1,'0,390','0,01'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,true,result.errors.join('; '));
+ const lines=result.text.split('\r\n');
+ assert.equal(lines.length,5);
+ assert.equal(lines[0],'E;SIEGE;FASPS;;20261030;1000001186;F01;4;1000001186;20261030;VIR30;2603901-331578;Tenues Elis St Cesaire Novembre;EUR;1;FRA;1;;4.60;4.60;0.92;SA;SC;RC;PRO;;;;');
+ assert.deepEqual(lines.slice(1),[
+  'L;1000;A001739;5;U02;4.580;1;001',
+  'L;2000;A001433;1;U02;0.010;1;001',
+  'L;3000;A001432;1;U02;0.010;1;001',
+  'L;',
+ ]);
+ assert.equal(result.text.endsWith('\r\n'),false);
+});
+
+test('TXT Sage X3: despesas globais repartidas igualmente entre unidades e linhas mantidas distintas',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2605101-602289 Date de facture 30/10/2026']),
+  R([40,'5,00'],[300,'20,00'],[400,'1,00'],[500,'6,00']),
+  R([40,'Frais impression papier 3,00']),
+  R([40,'Frais de recouvrement 40,00']),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  ...unitHead('218252','AIDER 1'),
+  hab('Tunique F Trendy bl canard CP','L',1,'0,390','1,00'),
+  ...unitHead('218059','AIDER 2'),
+  hab('Tunique H Trendy blc PC','L',1,'0,390','1,00'),
+ ]]);
+ const feeLines=inv.lines.filter(l=>l.section==='frais');
+ assert.deepEqual(feeLines.map(l=>[l.unite,l.article,l.montant,l.codeTva]),[
+  ['AIDER 1',"Frais d'impression",1.5,'099'],
+  ['AIDER 2',"Frais d'impression",1.5,'099'],
+  ['AIDER 1','Frais de recouvrement',20,'099'],
+  ['AIDER 2','Frais de recouvrement',20,'099'],
+ ]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,true,result.errors.join('; '));
+ const lines=result.text.split('\r\n');
+ assert.equal(lines[0].split(';')[1],'SIEGE');
+ assert.equal(lines[0].split(';')[12],'Tenues Elis Nimes Novembre');
+ assert.ok(lines.includes('L;3000;A000821;1;U10;1.500;1;099'));
+ assert.ok(lines.includes('L;5000;A000821;1;U10;20.000;1;099'));
+ assert.ok(lines.some(l=>l.includes(';U25;1.500;1;099')));
+ assert.ok(lines.some(l=>l.includes(';U25;20.000;1;099')));
+});
+
+test('TXT Sage X3: GCSHF, descrição sem mês e AVOIR sempre bloqueado',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2612801-316009 Date de facture 25/09/2026']),
+  R([40,'1,00'],[300,'20,00'],[400,'0,20'],[500,'1,20']),
+  ...unitHead('218574','GCS HELP - FEMMES'),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  hab('Tunique F Trendy bl canard CP','L',1,'0,390','1,00'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,true,result.errors.join('; '));
+ assert.equal(result.text.split('\r\n')[0].split(';')[1],'GCSHF');
+ assert.equal(result.text.split('\r\n')[0].split(';')[12],'Tenues GCS HELP');
+ inv.avoir=true;
+ assert.equal(toX3Txt(inv).valid,false);
+});
+
+test('TXT Sage X3: mouvements viram transport, Pant. é pantalon e artigo sem mapping bloqueia',()=>{
+ const inv=build();
+ const result=toX3Txt(inv,{number:'2612801-320410'});
+ assert.ok(result.text.includes('A001434'));
+ assert.ok(result.text.includes('A001431'));
+ assert.equal(result.valid,true,result.errors.join('; '));
+ inv.lines.push({...inv.lines[0],article:'Doudoune inconnue',quantite:1,montant:0,status:'verified'});
+ const invalid=toX3Txt(inv,{number:'2612801-320410'});
+ assert.equal(invalid.valid,false);
+ assert.ok(invalid.errors.some(e=>e.includes('sans correspondance Sage X3')));
 });
