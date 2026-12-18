@@ -15,6 +15,7 @@
 - Le CSV conserve les colonnes existantes et ajoute `Code TVA` : `001` (20 %), `002` (10 %), `003` (5,5 %) ; les lignes séparées « Frais de recouvrement » et « Frais d'impression » utilisent `099` (0 %).
 - Les factures « AVOIR » sont identifiées par une étiquette et ne peuvent pas être exportées.
 - Le TXT Sage X3 suit le modèle fourni : en-tête `E`, lignes `L` agrégées par unité et famille d'article, champs séparés par `;`, CRLF et ligne finale `L;`. Le TXT est affiché avant téléchargement et bloqué si l'en-tête, la réconciliation ou un mapping produit/unité n'est pas fiable.
+- Pour chaque ligne Sage X3 agrégée, le prix net unitaire est calculé comme montant HT total divisé par quantité totale (5 décimales) ; le générateur vérifie que quantité × prix unitaire retrouve le montant HT avant d'autoriser l'export.
 - Les frais globaux de recouvrement et d'impression sont répartis à parts égales entre les unités détectées ; leur code produit est `A000821` et leur code TVA `099`.
 - Référentiel des 28 noms d'unités et 13 tarifs dans `assets/data.js`.
 - OCR Tesseract.js de secours : bouton OCR page. Il requiert une connexion Internet pour charger la bibliothèque et les modèles de langue. Il produit du texte à vérifier, sans modifier automatiquement les montants.

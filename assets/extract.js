@@ -263,7 +263,7 @@ const x3Category=line=>{
 
 const frMonths=['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
 const centAmount=n=>(Math.round((Number(n)||0)*100)/100).toFixed(2);
-const x3Amount=n=>(Math.round((Number(n)||0)*1000)/1000).toFixed(3);
+const x3UnitPrice=n=>(Math.round((Number(n)||0)*100000)/100000).toFixed(5);
 
 function x3Site(inv){
  const units=inv.units||[];
@@ -315,7 +315,13 @@ export function toX3Txt(inv,overrides={}){
  if(Number.isFinite(ht)&&ht>0&&!validateInvoice(inv,ht).validated)errors.push('Facture non réconciliée : corrigez les valeurs avant de générer le TXT.');
  const description=String(overrides.description||site.description).trim();
  if(!description)errors.push('Description de facture manquante.');
+ for(const line of groups.values()){
+  if(!(line.quantity>0)){errors.push(`Quantité invalide pour ${line.product} / ${line.unite}.`);continue}
+  const unitPrice=Number(x3UnitPrice(line.amount/line.quantity));
+  if(round(line.quantity*unitPrice)!==round(line.amount))errors.push(`Le prix unitaire à 5 décimales ne conserve pas le montant agrégé pour ${line.product} / ${line.unite}.`);
+  line.unitPrice=unitPrice;
+ }
  const header=['E',site.site,'FASPS','',date,'1000001186','F01','4','1000001186',date,'VIR30',number,description,'EUR','1','FRA','1','',centAmount(ht),centAmount(ht),centAmount(tva),'SA','SC','RC','PRO','','','',''].join(';');
- const details=[...groups.values()].map((line,i)=>['L',String((i+1)*1000),line.product,String(Math.round(line.quantity)),line.unit,x3Amount(line.amount),'1',line.tax].join(';'));
+ const details=[...groups.values()].map((line,i)=>['L',String((i+1)*1000),line.product,String(Math.round(line.quantity)),line.unit,x3UnitPrice(line.unitPrice),'1',line.tax].join(';'));
  return {text:[header,...details,'L;'].join('\r\n'),errors,valid:errors.length===0};
 }

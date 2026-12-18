@@ -214,12 +214,28 @@ test('TXT Sage X3 : entête fixe, agrégation produit/unité, CRLF et ligne fina
  assert.equal(lines.length,5);
  assert.equal(lines[0],'E;SIEGE;FASPS;;20261030;1000001186;F01;4;1000001186;20261030;VIR30;2603901-331578;Tenues Elis St Cesaire Novembre;EUR;1;FRA;1;;4.60;4.60;0.92;SA;SC;RC;PRO;;;;');
  assert.deepEqual(lines.slice(1),[
-  'L;1000;A001739;5;U02;4.580;1;001',
-  'L;2000;A001433;1;U02;0.010;1;001',
-  'L;3000;A001432;1;U02;0.010;1;001',
+  'L;1000;A001739;5;U02;0.91600;1;001',
+  'L;2000;A001433;1;U02;0.01000;1;001',
+  'L;3000;A001432;1;U02;0.01000;1;001',
   'L;',
  ]);
  assert.equal(result.text.endsWith('\r\n'),false);
+});
+
+test('TXT Sage X3: prix net = montant total divisé par quantité, pas le total répété comme prix',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'168,19'],[300,'20,00'],[400,'33,64'],[500,'201,83']),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  ...unitHead('218253','AIDER - MONTPELLIER FEMMES'),
+  hab('Tunique F MC Pop Life blc can navy','S',11,'0,390','168,19'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,true,result.errors.join('; '));
+ const line=result.text.split('\r\n')[1];
+ assert.equal(line,'L;1000;A001739;11;U02;15.29000;1;001');
+ const [, , , qty, , netPrice]=line.split(';');
+ assert.equal(Math.round(Number(qty)*Number(netPrice)*100)/100,168.19);
 });
 
 test('TXT Sage X3: despesas globais repartidas igualmente entre unidades e linhas mantidas distintas',()=>{
@@ -246,10 +262,10 @@ test('TXT Sage X3: despesas globais repartidas igualmente entre unidades e linha
  const lines=result.text.split('\r\n');
  assert.equal(lines[0].split(';')[1],'SIEGE');
  assert.equal(lines[0].split(';')[12],'Tenues Elis Nimes Novembre');
- assert.ok(lines.includes('L;3000;A000821;1;U10;1.500;1;099'));
- assert.ok(lines.includes('L;5000;A000821;1;U10;20.000;1;099'));
- assert.ok(lines.some(l=>l.includes(';U25;1.500;1;099')));
- assert.ok(lines.some(l=>l.includes(';U25;20.000;1;099')));
+ assert.ok(lines.includes('L;3000;A000821;1;U10;1.50000;1;099'));
+ assert.ok(lines.includes('L;5000;A000821;1;U10;20.00000;1;099'));
+ assert.ok(lines.some(l=>l.includes(';U25;1.50000;1;099')));
+ assert.ok(lines.some(l=>l.includes(';U25;20.00000;1;099')));
 });
 
 test('TXT Sage X3: GCSHF, descrição sem mês e AVOIR sempre bloqueado',()=>{
