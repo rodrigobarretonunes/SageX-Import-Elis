@@ -1,5 +1,5 @@
 import * as pdfjsLib from './vendor/pdf.mjs';
-import {makeRows,buildInvoice,money,round} from './extract.js';
+import {makeRows,buildInvoice,money,round} from './extract.js?v=20261221-5';
 pdfjsLib.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf.worker.mjs',import.meta.url).href;
 export {money,round};
 export async function readInvoice(file,progress=()=>{}){

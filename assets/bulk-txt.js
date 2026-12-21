@@ -1,4 +1,4 @@
-import {toX3Txt} from './extract.js';
+import {toX3Txt} from './extract.js?v=20261221-5';
 
 export function collectTxt(invoices){
  const entries=[],excluded=[],names=new Set();

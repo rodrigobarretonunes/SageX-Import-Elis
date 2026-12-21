@@ -56,9 +56,9 @@ test('en-tête : montants non fiables → à vérifier, rien d\'inventé',()=>{
  assert.equal(h.ok,false);assert.equal(h.ht,0);assert.ok(h.warnings.length);
 });
 
-test('couvertures : quantité courante et sous-total final (Clermont, Grabels UAD, Montpellier)',()=>{
+test('couvertures : montants des lignes article conservés, sans appliquer les retraits',()=>{
  const inv=build();
- for(const [u,q,a,code] of [["AIDER - CLERMONT L'HERAULT",29,21.05,'U05'],['AIDER - GRABELS UAD',18,35.13,'U07-10'],['AIDER - MONTPELLIER FEMMES',100,217.40,'U02']]){
+ for(const [u,q,a,code] of [["AIDER - CLERMONT L'HERAULT",29,63.05,'U05'],['AIDER - GRABELS UAD',18,39.13,'U07-10'],['AIDER - MONTPELLIER FEMMES',100,217.40,'U02']]){
   const l=find(inv,u,'linge');assert.equal(l.length,1,u);
   assert.deepEqual([l[0].article,l[0].quantite,l[0].montant,l[0].code,l[0].prix],['COUVERTURE POLAIRE AIDER',q,a,code,0.5]);
  }
@@ -81,18 +81,20 @@ test('uniformes : montants PDF conservés, tailles et zéros initiaux préservé
  assert.equal(find(inv,'AIDER - GRABELS UAD','habillement').length,1);
 });
 
-test('totaux par unité sans double comptage (Montpellier 940,74 ; Clermont 313,99)',()=>{
+test('écarts des totaux par unité sont expliqués par les mouvements Linge ignorés',()=>{
  const inv=build();const by=Object.fromEntries(inv.validation.units.map(u=>[u.unit,u]));
  assert.equal(by['AIDER - MONTPELLIER FEMMES'].extracted,940.74);
- assert.equal(by["AIDER - CLERMONT L'HERAULT"].extracted,313.99);
- assert.equal(by['AIDER - GRABELS UAD'].extracted,135.13);
+ assert.equal(by["AIDER - CLERMONT L'HERAULT"].extracted,355.99);
+ assert.equal(by['AIDER - GRABELS UAD'].extracted,139.13);
  assert.ok(inv.validation.units.every(u=>u.status==='ok'));
+ assert.ok(inv.validation.units.find(u=>u.unit==="AIDER - CLERMONT L'HERAULT").message.includes('mouvements Linge ignorés'));
 });
 
-test('facture complète réconciliée avec le HT du PDF',()=>{
+test('écart global expliqué par les mouvements Linge : facture non réconciliée, TXT exportável',()=>{
  const inv=build();
  assert.deepEqual([inv.ht,inv.tva,inv.ttc],[1389.86,277.97,1667.83]);
- assert.equal(inv.validation.global.extracted,1389.86);assert.equal(inv.validation.global.ok,true);assert.equal(inv.validation.validated,true);
+ assert.equal(inv.validation.global.extracted,1435.86);assert.equal(inv.validation.global.diff,-46);
+ assert.equal(inv.validation.global.ok,false);assert.equal(inv.validation.validated,false);assert.equal(inv.validation.exportable,true);
  assert.ok(inv.lines.every(l=>l.status==='verified'||l.note));
 });
 
@@ -112,16 +114,17 @@ test('doublon : écart négatif signalé comme doublon possible',()=>{
  const inv=buildInvoice(pages);assert.match(inv.validation.badUnits[0].message,/doublons/);
 });
 
-test('sous-total Linge : crédit négatif, montant sur la ligne suivante, plusieurs articles à vérifier',()=>{
+test('sous-total Linge : conserver les montants article, sans créer de montant négatif ou ventilé',()=>{
  const neg=buildInvoice([[...unitHead('218252',"AIDER - CLERMONT L'HERAULT"),R([40,'Abonnement Linge Service Mensuel']),blanket(2,'0,500','4,35'),R([40,'Sous total HT en EUR']),R([600,'-12,50'])]]);
- assert.equal(neg.lines[0].montant,-12.5);assert.equal(neg.lines[0].quantite,2);
+ assert.equal(neg.lines[0].montant,4.35);assert.equal(neg.lines[0].quantite,2);
  const multi=buildInvoice([[...unitHead('218252',"AIDER - CLERMONT L'HERAULT"),R([40,'Abonnement Linge Service Mensuel']),blanket(2,'0,500','4,35'),R([40,'COUVERTURE POLAIRE AIDER'],[400,'3'],[450,'3'],[520,'0,600'],[600,'7,83']),R([40,'Sous total HT en EUR'],[600,'12,18'])]]);
- assert.equal(multi.lines.length,1);assert.equal(multi.lines[0].montant,12.18);assert.equal(multi.lines[0].status,'review');
+ assert.equal(multi.lines.length,2);assert.deepEqual(multi.lines.map(l=>l.montant),[4.35,7.83]);
 });
 
-test('calcul mensuel : simple information, le sous-total PDF reste retenu',()=>{
+test('calcul mensuel : contrôle le montant de la ligne article, indépendamment du sous-total net',()=>{
  const l=build().lines.find(l=>l.unite==="AIDER - CLERMONT L'HERAULT"&&l.section==='linge');
- assert.equal(l.montant,21.05);assert.equal(l.status,'verified');assert.match(l.note,/63\.05|ajouts|prorata/);
+ assert.equal(l.montant,63.05);assert.equal(l.status,'verified');assert.equal(l.note,'');
+ assert.equal(build().validation.global.diff,-46);
  const ok=build().lines.find(l=>l.unite==='AIDER - MONTPELLIER FEMMES'&&l.section==='linge');assert.equal(ok.note,'');
 });
 
@@ -156,8 +159,7 @@ test('sous-total Linge unique pour toute la section : montant par unité reconst
   R([40,'Sous total HT en EUR'],[600,'56,18']),
  ]];
  const ls=buildInvoice(pages).lines.filter(l=>l.section==='linge');
- assert.deepEqual(ls.map(l=>[l.quantite,l.montant]),[[29,21.05],[18,35.13]]);
- assert.ok(ls.every(l=>/sous-total PDF 56.18/.test(l.reason)));
+ assert.deepEqual(ls.map(l=>[l.quantite,l.montant]),[[29,63.05],[18,39.13]]);
 });
 
 test('frais annexes : ligne distincte, code TVA 099 et HT contrôlé selon le montant facturé',()=>{
@@ -324,7 +326,7 @@ test('TXT Sage X3 : écarts de lignes opposés ne masquent pas un problème',()=
  assert.equal(result.errors.filter(e=>e.includes('Ligne PDF')).length,2);
 });
 
-test('TXT Sage X3 : couverture conserve le sous-total PDF après ajustement',()=>{
+test('TXT Sage X3 : couverture utilise le montant article et le prix unitaire calculé',()=>{
  const inv=buildInvoice([[
   R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
   R([40,'21,05'],[300,'20,00'],[400,'4,21'],[500,'25,26']),
@@ -336,7 +338,59 @@ test('TXT Sage X3 : couverture conserve le sous-total PDF après ajustement',()=
  ]]);
  const result=toX3Txt(inv);
  assert.equal(result.valid,true,result.errors.join('; '));
- assert.ok(result.text.includes('L;1000;A000820;29;U05;0.725862;1;001'));
+ assert.ok(result.text.includes('L;1000;A000820;29;U05;2.174138;1;001'));
+ assert.ok(result.warnings.some(w=>w.includes('mouvements Linge ignorés')));
+});
+
+test('TXT Sage X3 : couverture U22 garde 25 pièces à 0,500 et ignore le retrait de 154 €',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'9,05'],[300,'20,00'],[400,'1,81'],[500,'10,86']),
+  R([40,'Abonnement Linge Service Mensuel']),
+  ...unitHead('218273','AIDER PERPIGNAN - U22'),
+  blanket(25,'0,500','54,35'),
+  R([40,'Retrait'],[600,'-154,00']),
+  ...unitHead('218278','AIDER LE BOULOU - U21'),
+  blanket(50,'0,500','108,70'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,true,result.errors.join('; '));
+ assert.ok(result.text.includes('L;1000;A000820;25;U22;2.174000;1;001'));
+ assert.equal(inv.lines.find(l=>l.unite==='AIDER PERPIGNAN - U22'&&l.section==='linge').montant,54.35);
+ assert.equal(inv.ignoredLingeMovements,-154);
+ assert.equal(inv.validation.global.extracted,163.05);
+ assert.equal(inv.validation.global.diff,-154);
+ assert.ok(result.warnings.some(w=>w.includes('-154.00')));
+});
+
+test('TXT Sage X3 bloque une couverture si son prix hebdomadaire ne correspond pas au montant PDF',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'4,50'],[300,'20,00'],[400,'0,90'],[500,'5,40']),
+  R([40,'Abonnement Linge Service Mensuel']),
+  ...unitHead('218273','AIDER PERPIGNAN - U22'),
+  blanket(2,'0,500','4,50'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,false);
+ assert.ok(result.errors.some(e=>e.includes('Ligne PDF')&&e.includes('-0.15')));
+});
+
+test('TXT Sage X3 : seuil de 0,05 € pour couvertures et prix hebdomadaire lu sur le PDF',()=>{
+ for(const [amount,allowed] of [['5,17',true],['5,27',true],['5,16',false],['5,28',false]]){
+  const ht=Number(amount.replace(',','.')),tax=Math.round(ht*20)/100;
+  const fr=n=>n.toFixed(2).replace('.',',');
+  const inv=buildInvoice([[
+   R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+   R([40,amount],[300,'20,00'],[400,fr(tax)],[500,fr(ht+tax)]),
+   R([40,'Abonnement Linge Service Mensuel']),
+   ...unitHead('218273','AIDER PERPIGNAN - U22'),
+   blanket(2,'0,600',amount),
+  ]]);
+  const result=toX3Txt(inv);
+  assert.equal(result.valid,allowed,`${amount}: ${result.errors.join('; ')}`);
+  if(allowed)assert.ok(result.text.includes(`L;1000;A000820;2;U22;${(inv.ht/2).toFixed(6)};1;001`));
+ }
 });
 
 test('TXT Sage X3: despesas globais repartidas igualmente entre unidades e linhas mantidas distintas',()=>{
