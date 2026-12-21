@@ -9,6 +9,8 @@
 
 ## Fonctionnement actuel
 - Drag and drop de plusieurs PDF ; un badge par facture.
+- Onglet **Indexation** : liste des factures importées, compteur des codes manquants, aperçu multipage avec zoom et annotations textuelles, téléchargement individuel ou ZIP des PDF indexés. Le nom de chaque PDF est exactement le code Sage saisi ; les codes invalides ou en double bloquent leur téléchargement.
+- Les annotations sont intégrées aux PDF téléchargés ; les fichiers originaux ne sont pas modifiés. Le ZIP contient uniquement les factures avec un code valide. Vérifier les documents avant envoi en validation.
 - PDF.js inclus localement dans `assets/vendor` pour l'extraction du texte avec coordonnées.
 - Lecture des articles, tailles, quantités, tarifs et montants sur les factures ELIS de structure connue ; valeurs non confirmées en orange.
 - Champs d'en-tête, filtrage par unité, corrections manuelles, visualisation du PDF, contrôle de l'écart et export **CSV de contrôle**.
@@ -25,6 +27,7 @@
 - **Prototype à valider** : l'extraction de certaines lignes et des couvertures peut être incomplète. Le contrôle de l'écart HT et la vérification visuelle sont obligatoires.
 - Le TXT doit être vérifié dans l'environnement Sage X3 du client avant utilisation en production.
 - Aucun stockage permanent : actualiser la page efface les données de la session.
+- Les codes et annotations de l'indexation sont conservés uniquement dans la session ; télécharger les PDF avant de quitter ou d'actualiser. Les annotations utilisent les caractères latins courants et doivent tenir dans la page. Ajouter une annotation peut invalider une signature numérique existante.
 - Les PDF non textuels nécessitent l'OCR manuel de secours ; les résultats OCR ne sont pas convertis automatiquement en lignes comptables.
 - Le tarif fourni pour Tunique F Trendy (0,37) diffère des PDF (0,39) ; le tarif PDF est prioritaire.
 - Ne pas mettre les documents d'entreprise sur GitHub, même dans le dépôt source. Vérifier l'autorisation de l'entreprise avant la publication.
@@ -33,7 +36,9 @@
 - `assets/parser.js` : extraction et interprétation PDF.
 - `assets/data.js` : référentiel unités, codes, tarifs.
 - `assets/app.js` : interface, corrections, contrôle et export.
+- `assets/indexation.js` : indexation locale, annotations et téléchargements PDF/ZIP.
 - `assets/style.css` : esthétique.
 - `assets/vendor/pdf.mjs`, `pdf.worker.mjs` : Mozilla PDF.js.
+- `assets/vendor/pdf-lib.min.js` (MIT) et `jszip.min.js` (MIT) : annotations PDF et archive ZIP ; licences dans `assets/vendor`.
 
 Le site est statique et n'exige pas de backend. L'ouverture directe du fichier HTML via `file://` peut bloquer les modules JavaScript ; utiliser GitHub Pages ou un serveur statique local autorisé.

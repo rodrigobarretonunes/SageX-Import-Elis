@@ -2,5 +2,9 @@
   "name": "sagex-import-elis",
   "private": true,
   "type": "module",
-  "scripts": {"test": "node --test tests/"}
+  "scripts": {"test": "node --test tests/"},
+  "dependencies": {
+    "jszip": "3.10.1",
+    "pdf-lib": "1.17.1"
+  }
 }

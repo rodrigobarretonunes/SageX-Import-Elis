@@ -1,8 +1,10 @@
 import {round,validateInvoice,toCsv,toX3Txt} from './extract.js';
 import {unitPairs,tariffs,unitCode} from './data.js';
+import {initIndexation} from './indexation.js';
 // parser.js (PDF.js) est chargé à la demande : son échec ne doit pas empêcher l'initialisation de l'interface.
 let parserModule=null;const loadParser=()=>parserModule||(parserModule=import('./parser.js').catch(e=>{parserModule=null;throw e}));
 const $=id=>document.getElementById(id);const invoices=[];let active=-1;
+const indexation=initIndexation(invoices);
 const euro=n=>Number(n||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
 const inputIds=['date','number','supplier','client','unit','ht','tva','ttc','avoir','description'];
 const drop=$('drop');const picker=$('files');drop.addEventListener('click',()=>picker.click());picker.addEventListener('click',e=>e.stopPropagation());for(const type of ['dragover','drop'])window.addEventListener(type,e=>{if(e.dataTransfer?.types?.includes('Files'))e.preventDefault()});drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();picker.click()}});
@@ -13,7 +15,7 @@ async function doImport(files){
  const pdfs=files.filter(f=>/\.pdf$/i.test(f.name)||f.type==='application/pdf');const problems=files.filter(f=>!pdfs.includes(f)).map(f=>f.name+' : fichier ignoré (PDF requis)');let added=0;
  if(!files.length)return;
  for(const file of pdfs){$('progress').textContent='Lecture : '+file.name;
-  try{const {readInvoice}=await loadParser();const inv=await readInvoice(file,n=>$('progress').textContent=`${file.name} : ${n}%`);invoices.push(inv);added++;renderCards()}
+  try{const {readInvoice}=await loadParser();const inv=await readInvoice(file,n=>$('progress').textContent=`${file.name} : ${n}%`);invoices.push(inv);added++;renderCards();indexation.refresh()}
   catch(err){console.error(err);problems.push(file.name+' : '+(err?.message||err))}}
  $('progress').textContent=`${added} facture(s) importée(s), ${invoices.length} disponible(s).`+(problems.length?' ⚠ Erreur : '+problems.join(' · '):'');
  $('progress').classList.toggle('error',problems.length>0);
