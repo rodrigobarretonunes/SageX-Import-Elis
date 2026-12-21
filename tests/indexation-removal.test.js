@@ -11,7 +11,7 @@ function setup(){
    replaceChildren(...children){this.children=children},append(...children){this.children.push(...children)},
    setAttribute(){},removeAttribute(){},querySelectorAll(){return []}};
  }
- globalThis.document={getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id)},createElement:element};
+ globalThis.document={getElementById(id){if(!elements.has(id))elements.set(id,element());return elements.get(id)},createElement:element,addEventListener(){}};
  globalThis.window={addEventListener(){}};
  return {elements,restore(){globalThis.window=oldWindow;globalThis.document=oldDocument}};
 }
@@ -22,19 +22,18 @@ test('retirer une facture conserve la sélection et met à jour les doublons et 
  const invoices=[invoice('A','123'),invoice('B','123'),invoice('C','456')];
  try{
   const indexation=initIndexation(invoices);
-  elements.get('tabIndex').click();
+  indexation.select(2);
   assert.match(elements.get('indexRemaining').textContent,/2 facture/);
-  elements.get('indexList').children[2].click();
   assert.equal(elements.get('sageCode').value,'456');
   invoices.splice(0,1);indexation.invoiceRemoved(0);
   assert.equal(elements.get('sageCode').value,'456');
   assert.match(elements.get('indexRemaining').textContent,/0 facture/);
-  assert.match(elements.get('indexList').children[1].className,/active/);
+  assert.equal(indexation.isIndexed(0),true);
   invoices.splice(1,1);indexation.invoiceRemoved(1);
+  indexation.select(0);
   assert.equal(elements.get('sageCode').value,'123');
   invoices.splice(0,1);indexation.invoiceRemoved(0);
-  assert.equal(elements.get('indexEditor').hidden,true);
-  assert.equal(elements.get('indexEmpty').hidden,false);
+  assert.equal(elements.get('pdfBackdrop').hidden,true);
   assert.equal(elements.get('downloadAll').disabled,true);
   assert.match(elements.get('indexRemaining').textContent,/0 facture\(s\) à indexer sur 0/);
  }finally{restore()}
@@ -48,7 +47,7 @@ test('un téléchargement en cours est annulé si une facture est retirée',asyn
  window.PDFLib={};
  try{
   const indexation=initIndexation(invoices);
-  elements.get('tabIndex').click();
+  indexation.select(0);
   elements.get('indexDownload').click();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(typeof finish,'function');

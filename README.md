@@ -10,7 +10,8 @@
 ## Fonctionnement actuel
 - Drag and drop de plusieurs PDF ; un badge par facture.
 - Le bouton « Retirer » supprime une facture de la session et de l'indexation après confirmation, sans effacer le fichier PDF original. Ses modifications et annotations non téléchargées sont perdues.
-- Onglet **Indexation** : liste des factures importées, compteur des codes manquants, aperçu multipage avec zoom et annotations textuelles, téléchargement individuel ou ZIP des PDF indexés. Le nom de chaque PDF est exactement le code Sage saisi ; les codes invalides ou en double bloquent leur téléchargement.
+- Dans chaque facture, le champ **Code facture Sage** permet l'indexation ; le badge est orange tant que le code est absent ou invalide, vert lorsqu'il est valide. « Voir PDF » ouvre un aperçu multipage avec zoom et annotations. Les PDF indexés sont téléchargeables individuellement ou en ZIP depuis le tableau de bord. Le nom de chaque PDF est exactement le code Sage saisi ; les codes invalides ou en double bloquent leur téléchargement.
+- Le tableau de bord permet de télécharger en ZIP tous les TXT Sage valides à partir des modifications sauvegardées ; les AVOIR et factures invalides sont exclus et leurs motifs affichés. Les noms identiques sont numérotés pour éviter tout écrasement.
 - Les annotations sont intégrées aux PDF téléchargés ; les fichiers originaux ne sont pas modifiés. Le ZIP contient uniquement les factures avec un code valide. Vérifier les documents avant envoi en validation.
 - PDF.js inclus localement dans `assets/vendor` pour l'extraction du texte avec coordonnées.
 - Lecture des articles, tailles, quantités, tarifs et montants sur les factures ELIS de structure connue ; valeurs non confirmées en orange.

@@ -36,34 +36,30 @@ function download(blob,name){
  link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 
-export function initIndexation(invoices){
+export function initIndexation(invoices,onChange=()=>{}){
  let current=-1,pageNumber=1,zoom=1.25,renderVersion=0,revision=0,adding=false,selected=null,busy=false;
  const state=inv=>inv.indexation||(inv.indexation={code:'',annotations:[]});
  const error=i=>codeError(state(invoices[i]).code,invoices.filter((_,j)=>j!==i).map(inv=>state(inv).code).filter(Boolean));
  const snapshot=inv=>({invoice:inv,code:state(inv).code.trim(),annotations:state(inv).annotations.map(a=>({...a}))});
- const message=(text,isError=false)=>{$('indexStatus').textContent=text;$('indexStatus').classList.toggle('index-error',isError)};
+ const message=(text,isError=false,all=false)=>{const target=$(all?'bulkStatus':'indexStatus');target.textContent=text;target.classList.toggle('index-error',isError)};
  function refresh(){
-  const list=$('indexList');list.replaceChildren();
   let remaining=0,ready=0;
   invoices.forEach((inv,i)=>{
    const issue=error(i),indexed=!issue;
    if(indexed)ready++;else remaining++;
-   const b=document.createElement('button');b.type='button';b.className='index-item '+(indexed?'indexed':'pending')+(i===current?' active':'');
-   const title=document.createElement('strong');title.textContent=inv.name;
-   const status=document.createElement('span');status.textContent=indexed?'✓ '+state(inv).code:(state(inv).code.trim()?issue:'À indexer');
-   b.append(title,status);b.addEventListener('click',()=>select(i));list.append(b);
   });
   $('indexRemaining').textContent=`${remaining} facture(s) à indexer sur ${invoices.length}.`;
   $('downloadAll').disabled=busy||!ready;
+  $('downloadAllTxt').disabled=!invoices.length;
   $('indexDownload').disabled=busy||current<0||Boolean(error(current));
   if(current>=0){$('sageCode').setAttribute('aria-invalid',String(Boolean(state(invoices[current]).code.trim()&&error(current))))}
+  onChange();
  }
  function select(i){
   current=i;pageNumber=1;selected=null;adding=false;
-  $('indexEmpty').hidden=true;$('indexEditor').hidden=false;
   $('sageCode').value=state(invoices[i]).code;
   $('addText').setAttribute('aria-pressed','false');$('removeText').disabled=true;
-  message('');refresh();renderPage();
+  message('');refresh();
  }
  function selectText(annotation){
   selected=annotation;$('removeText').disabled=false;
@@ -95,7 +91,7 @@ export function initIndexation(invoices){
     input.addEventListener('click',e=>e.stopPropagation());container.append(input);
     if(selected===a){input.classList.add('chosen');if(a.text==='')input.focus()}
    }
-  }catch(err){if(version===renderVersion)message('Impossible d’afficher le PDF : '+err.message,true)}
+  }catch(err){if(version===renderVersion)$('pdfStatus').textContent='Impossible d’afficher le PDF : '+err.message}
  }
  $('pdfPage').addEventListener('click',e=>{
   if(!adding||current<0||e.target.tagName==='INPUT')return;
@@ -109,10 +105,10 @@ export function initIndexation(invoices){
  for(const [id,delta] of [['prevPage',-1],['nextPage',1]])$(id).addEventListener('click',()=>{pageNumber+=delta;selected=null;$('removeText').disabled=true;renderPage()});
  for(const [id,delta] of [['zoomOut',-.25],['zoomIn',.25]])$(id).addEventListener('click',()=>{zoom=Math.max(.5,Math.min(2.5,zoom+delta));renderPage()});
  async function runDownload(all){
-  if(busy||current<0)return;
+  if(busy||(!all&&current<0))return;
   const indices=all?invoices.map((_,i)=>i).filter(i=>!error(i)):[current];
-  if(!indices.length||indices.some(i=>error(i))){message('Vérifiez les codes Sage avant le téléchargement.',true);return}
-  const items=indices.map(i=>snapshot(invoices[i])),startRevision=revision;busy=true;refresh();message('Préparation des PDF…');
+  if(!indices.length||indices.some(i=>error(i))){message('Vérifiez les codes Sage avant le téléchargement.',true,all);return}
+  const items=indices.map(i=>snapshot(invoices[i])),startRevision=revision;busy=true;refresh();message('Préparation des PDF…',false,all);
   try{
    const pdfLib=await loadScript(new URL('./vendor/pdf-lib.min.js',import.meta.url).href,'PDFLib');
    if(all){
@@ -122,36 +118,33 @@ export function initIndexation(invoices){
     const blob=await zip.generateAsync({type:'blob'});
     if(revision!==startRevision)throw Error('Une facture a été retirée pendant la préparation. Relancez le téléchargement.');
     download(blob,'factures_indexees.zip');
-    message(`${items.length} PDF indexé(s) téléchargé(s). ${invoices.length-items.length} facture(s) non indexée(s) exclue(s).`);
+    message(`${items.length} PDF indexé(s) téléchargé(s). ${invoices.length-items.length} facture(s) non indexée(s) exclue(s).`,false,true);
    }else{
     const item=items[0],bytes=await makeIndexedPdf(item.invoice,item.annotations,pdfLib);
     if(revision!==startRevision)throw Error('Une facture a été retirée pendant la préparation. Relancez le téléchargement.');
     download(new Blob([bytes],{type:'application/pdf'}),item.code+'.pdf');message('PDF indexé téléchargé.');
    }
-  }catch(err){message('Téléchargement impossible : '+err.message,true)}
+  }catch(err){message('Téléchargement impossible : '+err.message,true,all)}
   finally{busy=false;refresh()}
  }
  $('indexDownload').addEventListener('click',()=>runDownload(false));
  $('downloadAll').addEventListener('click',()=>runDownload(true));
- $('tabInvoices').addEventListener('click',()=>show(false));
- $('tabIndex').addEventListener('click',()=>show(true));
+ $('showPDF').addEventListener('click',()=>{if(current<0)return;$('pdfStatus').textContent='';$('pdfBackdrop').hidden=false;renderPage()});
+ const closePdf=()=>{$('pdfBackdrop').hidden=true;renderVersion++};
+ $('closePdf').addEventListener('click',closePdf);
+ $('pdfBackdrop').addEventListener('click',e=>{if(e.target===$('pdfBackdrop'))closePdf()});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('pdfBackdrop').hidden){e.stopImmediatePropagation();closePdf()}},true);
  window.addEventListener('beforeunload',event=>{
   if(invoices.some(inv=>inv.indexation&&(inv.indexation.code.trim()||inv.indexation.annotations.some(a=>a.text.trim())))){event.preventDefault();event.returnValue=''}
  });
- function show(index){
-  $('invoiceView').hidden=index;$('indexView').hidden=!index;
-  for(const [id,on] of [['tabInvoices',!index],['tabIndex',index]]){$(id).classList.toggle('selected',on);if(on)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
-  if(index){if(current<0&&invoices.length)select(0);else refresh()}
- }
  function invoiceRemoved(index){
   revision++;
   if(current===index){
-   if(invoices.length){select(Math.min(index,invoices.length-1));return}
    current=-1;renderVersion++;selected=null;adding=false;
-   $('indexEditor').hidden=true;$('indexEmpty').hidden=false;$('pdfPage').replaceChildren();
+   $('pdfBackdrop').hidden=true;$('pdfPage').replaceChildren();
    message('');
   }else if(current>index)current--;
   refresh();
  }
- return {refresh,invoiceRemoved};
+ return {refresh,select,invoiceRemoved,isIndexed:i=>!error(i)};
 }
