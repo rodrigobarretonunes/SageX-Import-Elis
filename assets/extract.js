@@ -111,9 +111,9 @@ export function extractHeader(pages){
 }
 
 export function extractInvoice(pages){
- const lines=[],summary=new Map(),hsgSubtotal=new Map(),warnings=[],ignoredLingeMovementsByUnit=new Map();
+ const lines=[],summary=new Map(),hsgSubtotal=new Map(),warnings=[],ignoredLingeMovementsByUnit=new Map(),lingeSubtotals=[];
  const coefficient=findCoefficient(pages);
- let unit=null,pdl=null,family=null,mode='articles',awaitName=false,awaiting=null,blankets=[],pending=null,ignoredLingeMovements=0;
+ let unit=null,pdl=null,family=null,mode='articles',awaitName=false,awaiting=null,blankets=[],pending=null,ignoredLingeMovements=0,lingeMovementMissing=false,lingeMovementCount=0;
  const first=pages[0]?.map(r=>r.text).join(' ').match(/N° Client\s+(\d{6})/i);if(first&&pdlNames[first[1]])unit=pdlNames[first[1]];
  const ensureUnit=()=>unit||(unit=pdl?`PDL ${pdl}`:'Unité non identifiée');
  const base=(page,extra)=>({taille:'',prix:0,unite:ensureUnit(),code:unitCode.get(unit)||'',codeTva:'001',page,source:'pdf',status:'verified',reason:'',...extra});
@@ -132,10 +132,7 @@ export function extractInvoice(pages){
    const line=unitReview(base(b.page??pageOf,{article:b.label,quantite:b.qty,prix:b.price,montant:b.monthly,section:'linge',reference:priceMap.get(b.label),status:validSource?(withinTolerance?'verified':'bad'):'bad',reason,note}));
    lines.push(line);
   }
-  if(sub!==null&&blankets.length){
-   const articlesTotal=round(blankets.reduce((total,b)=>total+b.monthly,0));
-   if(Math.abs(articlesTotal-sub)>TOLERANCE)warnings.push(`Sous-total Linge Service ${sub.toFixed(2)} € différent des montants des articles ${articlesTotal.toFixed(2)} € ; les mouvements Linge ne sont pas inclus dans les lignes articles.`);
-  }
+  if(sub!==null)lingeSubtotals.push(sub);
   blankets=[];
  }
  function ignoreLingeMovement(amount){
@@ -178,7 +175,7 @@ export function extractInvoice(pages){
    if(/Récapitulatif des mouvements/i.test(t)){mode='mouvement';pending=null;const am=amountsOf(r);if(am.length)addMovement(am.at(-1),page);else awaiting={kind:'mouv',left:3};continue}
    if(isSubtotal(t)){const am=amountsOf(r);const kind=family==='linge'?'linge':'hsg';
     if(am.length){awaiting={kind};resolveAwaiting(am.at(-1),page)}else awaiting={kind,left:3};continue}
-   if(family==='linge'&&mode==='articles'&&blankets.length&&/^(Retrait|Nouvelle demande|Livraison|Supplément)/i.test(t)){const am=amountsOf(r);if(am.length)ignoreLingeMovement(am.at(-1));continue}
+   if(family==='linge'&&mode==='articles'&&/^(Retrait|Nouvelle demande|Livraison|Supplément)/i.test(t)){lingeMovementCount++;const am=amountsOf(r);if(am.length)ignoreLingeMovement(am.at(-1));else lingeMovementMissing=true;continue}
    if(mode!=='articles'||MOVEMENT_DETAIL_RX.test(t))continue;
    if(family==='linge'||(family===null&&BLANKET_RX.test(t))){const b=parseBlanket(r);if(b){ensureUnit();blankets.push({...b,page})}
     continue}
@@ -196,7 +193,22 @@ export function extractInvoice(pages){
  for(const l of lines){const key=[l.page,l.unite,l.article,l.taille,l.quantite,l.prix,l.montant,l.section].join('|');
   if(seen.has(key)){l.status='review';l.reason='Doublon possible sur la même page'}seen.add(key);
   if(l.section==='habillement'){const exp=round(l.quantite*l.prix*coefficient);if(Math.abs(exp-l.montant)>.03){l.note=`Info : calcul ${exp.toFixed(2)} € ≠ PDF ${l.montant.toFixed(2)} € (prorata ou mouvement possible) ; montant PDF conservé`;l.reason=l.reason||l.note}}}
- return {lines,summary,hsgSubtotal,warnings,coefficient,ignoredLingeMovements,ignoredLingeMovementsByUnit};
+ let lingeAllocation=null;
+ if(lingeMovementCount){
+  const ls=lines.filter(l=>l.section==='linge'),original=round(ls.reduce((s,l)=>s+l.montant,0)),net=round(original+ignoredLingeMovements);
+  const subtotal=round(lingeSubtotals.reduce((s,v)=>s+v,0));
+  const products=new Set(ls.map(l=>JSON.stringify([l.article.toUpperCase(),l.prix])));
+  const valid=!lingeMovementMissing&&lingeSubtotals.length>0&&net>=0&&Math.abs(round(subtotal-net))<0.005&&ls.length>0&&products.size===1&&ls.every(l=>l.status==='verified'&&BLANKET_RX.test(l.article)&&Number.isSafeInteger(l.quantite)&&l.quantite>0);
+  if(valid){
+   const qty=ls.reduce((s,l)=>s+l.quantite,0),cents=Math.round(net*100);
+   const shares=ls.map((l,i)=>{const exact=cents*l.quantite/qty,base=Math.floor(exact);return {l,i,base,remainder:exact-base}});
+   let left=cents-shares.reduce((s,x)=>s+x.base,0);
+   for(const x of [...shares].sort((a,b)=>b.remainder-a.remainder||a.i-b.i))if(left-->0)x.base++;
+   for(const x of shares){x.l.originalMontant=x.l.montant;x.l.montant=x.base/100;x.l.note=`Rateio Linge : montant PDF ${x.l.originalMontant.toFixed(2)} € ; montant réparti ${x.l.montant.toFixed(2)} € selon la quantité.`}
+   lingeAllocation={original,movements:ignoredLingeMovements,net,quantity:qty};
+  }else warnings.push('Rateio Linge impossible : mouvements, articles ou sous-total incomplets ou incohérents.');
+ }
+ return {lines,summary,hsgSubtotal,warnings,coefficient,ignoredLingeMovements,ignoredLingeMovementsByUnit,lingeAllocation,lingeAllocationError:lingeMovementCount>0&&!lingeAllocation};
 }
 
 const sum=a=>round(a.reduce((s,v)=>s+v,0));
@@ -210,23 +222,22 @@ export function validateInvoice(inv,target=inv.ht){
   const c={unit:u,code:unitCode.get(u)||'',ls,hsg,extracted,expected:s?.total??null,expLs:s?.ls??null,expHsg:s?.hsg??null,diff:0,status:'nosummary',message:'Aucun total dans le récapitulatif : non contrôlé'};
   if(s){c.diff=round(s.total-extracted);
    const ignored=Number(inv.ignoredLingeMovementsByUnit?.get(u))||0;
-   const lingeExplained=s.ls!==null&&Math.abs(ignored)>TOLERANCE&&Math.abs(round(s.ls-ls)-ignored)<=TOLERANCE;
-   const lsBad=s.ls!==null&&Math.abs(s.ls-ls)>TOLERANCE&&!lingeExplained,hsgBad=s.hsg!==null&&Math.abs(s.hsg-hsg)>TOLERANCE;
-   const movementExplained=Math.abs(ignored)>TOLERANCE&&Math.abs(round(c.diff-ignored))<=TOLERANCE&&(s.ls===null||lingeExplained)&&!hsgBad;
+   const originalLs=inv.lingeAllocation?sum(inv.lines.filter(l=>l.unite===u&&l.section==='linge').map(l=>Number(l.originalMontant)||0))+ignored:ls;
+   const lsBad=s.ls!==null&&Math.abs(s.ls-originalLs)>TOLERANCE,hsgBad=s.hsg!==null&&Math.abs(s.hsg-hsg)>TOLERANCE;
+   const movementExplained=!!inv.lingeAllocation&&!lsBad&&!hsgBad&&Math.abs(round(s.total-originalLs-hsg))<=TOLERANCE;
    c.status=Math.abs(c.diff)<=TOLERANCE&&!lsBad&&!hsgBad||movementExplained?'ok':'diff';
-   c.message=c.status==='ok'?(movementExplained?`Écart ${c.diff.toFixed(2)} € expliqué par les mouvements Linge ignorés (${ignored.toFixed(2)} €) ; montants des articles conservés`:'Conforme au récapitulatif'):`Attendu ${s.total.toFixed(2)} € ; extrait ${extracted.toFixed(2)} € ; écart ${c.diff.toFixed(2)} € (${c.diff>0?'lignes manquantes possibles':c.diff<0?'doublons possibles':'ventilation LS / HSG différente'})`+(lsBad?` · LS attendu ${s.ls.toFixed(2)} / extrait ${ls.toFixed(2)}`:'')+(hsgBad?` · HSG attendu ${s.hsg.toFixed(2)} / extrait ${hsg.toFixed(2)}`:'')}
+   c.message=c.status==='ok'?(movementExplained?`Montant Linge PDF ${originalLs.toFixed(2)} € ; montant réparti ${ls.toFixed(2)} € selon la quantité`:'Conforme au récapitulatif'):`Attendu ${s.total.toFixed(2)} € ; extrait ${extracted.toFixed(2)} € ; écart ${c.diff.toFixed(2)} € (${c.diff>0?'lignes manquantes possibles':c.diff<0?'doublons possibles':'ventilation LS / HSG différente'})`+(lsBad?` · LS attendu ${s.ls.toFixed(2)} / PDF ${originalLs.toFixed(2)}`:'')+(hsgBad?` · HSG attendu ${s.hsg.toFixed(2)} / extrait ${hsg.toFixed(2)}`:'')}
   const h=inv.hsgSubtotal?.get(u);if(h!==undefined&&Math.abs(h-hsg)>TOLERANCE)c.message+=` · Sous-total Habillement PDF ${h.toFixed(2)} € ≠ extrait ${hsg.toFixed(2)} €`;
   return c});
  const extracted=sum(inv.lines.filter(l=>l.affectsHT!==false).map(l=>Number(l.montant)||0));
  const extras=inv.header?.extras||[];const extrasTotal=round(sum(extras.map(e=>e.amount)));
  const diff=target?round(target-extracted):null;
  const ignoredLingeMovements=Number(inv.ignoredLingeMovements)||0;
- const explainedByIgnoredLingeMovements=!!target&&Math.abs(ignoredLingeMovements)>TOLERANCE&&Math.abs(round(diff-ignoredLingeMovements))<=TOLERANCE;
  const bad=units.filter(u=>u.status==='diff');
  const reconciled=!!target&&Math.abs(diff)<=TOLERANCE;
- const exportable=!!target&&(reconciled||explainedByIgnoredLingeMovements)&&!bad.length&&(inv.headerOk!==false)&&!inv.lines.some(l=>l.status==='bad'||l.status==='review');
- return {units,badUnits:bad,global:{expected:target||0,extracted,diff,ok:reconciled,explainedByIgnoredLingeMovements,ignoredLingeMovements,extras,extrasTotal},
-  validated:reconciled&&!bad.length&&(inv.headerOk!==false)&&!inv.lines.some(l=>l.status==='bad'),exportable};
+ const exportable=reconciled&&!inv.lingeAllocationError&&!bad.length&&(inv.headerOk!==false)&&!inv.lines.some(l=>l.status==='bad'||l.status==='review');
+ return {units,badUnits:bad,global:{expected:target||0,extracted,diff,ok:reconciled,ignoredLingeMovements,extras,extrasTotal},
+  validated:reconciled&&!inv.lingeAllocationError&&!bad.length&&(inv.headerOk!==false)&&!inv.lines.some(l=>l.status==='bad'),exportable};
 }
 
 // Statuts initiaux : seules les unités qui ne se réconcilient pas sont signalées.
@@ -234,7 +245,7 @@ export function applyStatuses(inv){
  const v=validateInvoice(inv);
  const failing=new Set(v.badUnits.map(u=>u.unit));
  for(const l of inv.lines){if(l.status==='verified'&&failing.has(l.unite)){l.status='review';l.reason=(l.reason?l.reason+' · ':'')+'Unité non réconciliée avec le récapitulatif'}}
- if(!inv.summary.size&&!v.global.ok&&!v.global.explainedByIgnoredLingeMovements)for(const l of inv.lines)if(l.status==='verified'){l.status='review';l.reason=(l.reason?l.reason+' · ':'')+'Total global non réconcilié et aucun récapitulatif par unité : vérifier les unités, doublons et lignes manquantes'}
+ if(!inv.summary.size&&!v.global.ok)for(const l of inv.lines)if(l.status==='verified'){l.status='review';l.reason=(l.reason?l.reason+' · ':'')+'Total global non réconcilié et aucun récapitulatif par unité : vérifier les unités, doublons et lignes manquantes'}
  return v;
 }
 
@@ -322,7 +333,8 @@ export function toX3Txt(inv,overrides={}){
   if(monthlyPriced&&(!Number.isFinite(weekly)||weekly<=0||!Number.isFinite(coefficient)||coefficient<=0)){errors.push(`Prix hebdomadaire ou coefficient manquant pour ${line.article} / ${line.unite}.`);continue}
   if(isBlanket&&amount<0){errors.push(`Montant négatif impossible pour la couverture ${line.article} / ${line.unite}.`);continue}
   if(monthlyPriced){
-   const sourceDiff=Math.round((round(qty*weekly*coefficient)-round(amount))*100);
+   const sourceAmount=isBlanket&&line.originalMontant!==undefined?Number(line.originalMontant):amount;
+   const sourceDiff=Math.round((round(qty*weekly*coefficient)-round(sourceAmount))*100);
    if(Math.abs(sourceDiff)>X3_MAX_ROUNDING_CENTS)errors.push(`Ligne PDF ${line.article} / ${line.unite} : écart de ${centAmount(sourceDiff/100)} € supérieur à 0,05 €.`);
   }
   const key=JSON.stringify([line.unite,unit,code,tax,line.section,isUniform?weekly:line.section==='frais'?line.article:'']);
@@ -333,7 +345,8 @@ export function toX3Txt(inv,overrides={}){
  if(!groups.size)errors.push('Aucune ligne Sage X3 reconnue.');
  const validation=Number.isFinite(ht)&&ht>0?validateInvoice(inv,ht):null;
  if(validation&&!validation.exportable)errors.push('Facture non réconciliée : corrigez les valeurs avant de générer le TXT.');
- if(validation?.global.explainedByIgnoredLingeMovements)warnings.push(`Écart HT ${centAmount(validation.global.diff)} € expliqué par les mouvements Linge ignorés (${centAmount(validation.global.ignoredLingeMovements)} €) ; le TXT conserve les montants des lignes article.`);
+ if(inv.lingeAllocationError)errors.push('Rateio Linge impossible : vérifier les mouvements et le sous-total PDF.');
+ if(inv.lingeAllocation)warnings.push(`Rateio Linge selon les quantités : articles PDF ${centAmount(inv.lingeAllocation.original)} €, mouvements ${centAmount(inv.lingeAllocation.movements)} €, montant réparti ${centAmount(inv.lingeAllocation.net)} €.`);
  const description=String(overrides.description||site.description).trim();
  if(!description)errors.push('Description de facture manquante.');
  for(const line of groups.values()){
@@ -348,6 +361,14 @@ export function toX3Txt(inv,overrides={}){
   const unitPrice=Number(x3UnitPrice(line.amount/line.quantity));
   if(round(line.quantity*unitPrice)!==round(line.amount))errors.push(`Montant PDF ${centAmount(line.amount)} € différent du calcul Sage ${centAmount(round(line.quantity*unitPrice))} € pour ${line.product} / ${line.unite} : vérification nécessaire.`);
   line.unitPrice=unitPrice;
+ }
+ const exportedHT=round([...groups.values()].reduce((s,l)=>s+round(l.quantity*l.unitPrice),0));
+ if(Number.isFinite(ht)&&exportedHT!==round(ht))errors.push(`Total des lignes TXT ${centAmount(exportedHT)} € différent du HT ${centAmount(ht)} €.`);
+ if(inv.lingeAllocation){
+  const rates={'001':0.20,'002':0.10,'003':0.055,'099':0},bases=new Map();
+  for(const l of groups.values())bases.set(l.tax,round((bases.get(l.tax)||0)+round(l.quantity*l.unitPrice)));
+  const estimatedTva=round([...bases].reduce((s,[tax,base])=>s+round(base*rates[tax]),0));
+  if(estimatedTva!==round(tva))errors.push(`TVA calculée ${centAmount(estimatedTva)} € différente de la TVA PDF ${centAmount(tva)} € : vérifier les règles Sage.`);
  }
  const header=['E',site.site,'FASPS','',date,'1000001186','F01','4','1000001186',date,'VIR30',number,description,'EUR','1','FRA','1','',centAmount(ht),centAmount(ht),centAmount(tva),'SA','SC','RC','PRO','','','',''].join(';');
  const details=[...groups.values()].map((line,i)=>['L',String((i+1)*1000),line.product,String(line.quantity),line.unit,line.unitPrice===undefined?'':x3UnitPrice(line.unitPrice),'1',line.tax].join(';'));
