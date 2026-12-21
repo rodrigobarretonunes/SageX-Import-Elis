@@ -264,6 +264,7 @@ const x3Category=line=>{
 const frMonths=['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
 const centAmount=n=>(Math.round((Number(n)||0)*100)/100).toFixed(2);
 const x3UnitPrice=n=>Number(n).toFixed(6);
+const X3_MAX_ROUNDING_CENTS=5;
 
 function x3Site(inv){
  const units=inv.units||[];
@@ -285,7 +286,7 @@ function x3Site(inv){
 
 export function toX3Txt(inv,overrides={}){
  if(inv.avoir||String(overrides.avoir||'').trim().toLowerCase()==='true')return {text:'',errors:['Facture AVOIR : export Sage X3 désactivé.'],valid:false};
- const errors=[];
+ const errors=[],warnings=[];
  const date=String(overrides.date??inv.date??'').replace(/\D/g,'');
  if(!/^\d{8}$/.test(date))errors.push('Date invalide : format AAAAMMJJ attendu.');
  const number=String(overrides.number??inv.number??'').trim();
@@ -298,7 +299,7 @@ export function toX3Txt(inv,overrides={}){
  if(site.error)errors.push(site.error);
  const groups=new Map();
  const coefficient=Number(inv.coefficient);
- for(const [index,line] of inv.lines.entries()){
+ for(const line of inv.lines){
   if(line.exportable===false)continue;
   const category=x3Category(line);
   const code=category&&x3Products.find(([name])=>name===category)?.[1];
@@ -308,11 +309,18 @@ export function toX3Txt(inv,overrides={}){
   if(!unit){errors.push(`Code unité absent : ${line.unite}.`);continue}
   if(!['001','002','003','099'].includes(tax)){errors.push(`Code TVA Sage X3 absent ou non pris en charge : ${line.article} (${line.unite}).`);continue}
   if(line.status==='bad'||line.status==='review')errors.push(`Ligne à vérifier avant le TXT : ${line.article} / ${line.unite}.`);
-  // Keep each uniform PDF row: ELIS rounds each size separately.
-  const key=[line.unite,unit,code,tax,line.section==='frais'?line.article:'',line.section==='habillement'?index:''].join('|');
+  const qty=Number(line.quantite),amount=Number(line.montant);
+  if(line.quantite==null||line.montant==null||String(line.quantite).trim()===''||String(line.montant).trim()===''||!Number.isSafeInteger(qty)||qty<=0||!Number.isFinite(amount)){errors.push(`Quantité ou montant invalide pour ${line.article} / ${line.unite}.`);continue}
+  const isUniform=line.section==='habillement',weekly=Number(line.prix);
+  if(isUniform&&(!Number.isFinite(weekly)||weekly<=0||!Number.isFinite(coefficient)||coefficient<=0)){errors.push(`Prix hebdomadaire ou coefficient manquant pour ${line.article} / ${line.unite}.`);continue}
+  if(isUniform){
+   const sourceDiff=Math.round((round(qty*weekly*coefficient)-round(amount))*100);
+   if(Math.abs(sourceDiff)>X3_MAX_ROUNDING_CENTS)errors.push(`Ligne PDF ${line.article} / ${line.unite} : écart de ${centAmount(sourceDiff/100)} € supérieur à 0,05 €.`);
+  }
+  const key=JSON.stringify([line.unite,unit,code,tax,line.section,isUniform?weekly:line.section==='frais'?line.article:'']);
   const existing=groups.get(key);
-  if(existing){existing.quantity+=Number(line.quantite)||0;existing.amount+=Number(line.montant)||0}
-  else groups.set(key,{unite:line.unite,unit,product:code,quantity:Number(line.quantite)||0,amount:Number(line.montant)||0,tax,weeklyPrice:line.prix,isUniform:line.section==='habillement'});
+  if(existing){existing.quantity+=qty;existing.amount=round(existing.amount+amount)}
+  else groups.set(key,{unite:line.unite,unit,product:code,quantity:qty,amount,tax,weeklyPrice:weekly,isUniform});
  }
  if(!groups.size)errors.push('Aucune ligne Sage X3 reconnue.');
  if(Number.isFinite(ht)&&ht>0&&!validateInvoice(inv,ht).validated)errors.push('Facture non réconciliée : corrigez les valeurs avant de générer le TXT.');
@@ -321,15 +329,17 @@ export function toX3Txt(inv,overrides={}){
  for(const line of groups.values()){
   if(!(line.quantity>0)){errors.push(`Quantité invalide pour ${line.product} / ${line.unite}.`);continue}
   if(!Number.isInteger(line.quantity)){errors.push(`Quantité non entière pour ${line.product} / ${line.unite}.`);continue}
-  const weekly=Number(line.weeklyPrice);
-  if(line.isUniform&&(!Number.isFinite(weekly)||weekly<=0||!Number.isFinite(coefficient)||coefficient<=0)){errors.push(`Prix hebdomadaire ou coefficient manquant pour ${line.product} / ${line.unite}.`);continue}
-  const rawPrice=line.isUniform?weekly*coefficient:line.amount/line.quantity;
-  const unitPrice=Number(x3UnitPrice(rawPrice));
-  if(line.isUniform&&Math.abs(rawPrice-unitPrice)>1e-10)errors.push(`Prix mensuel pour ${line.product} / ${line.unite} non représentable exactement à 6 décimales.`);
+  if(line.isUniform){
+   const calculated=round(line.quantity*line.weeklyPrice*coefficient);
+   const diffCents=Math.round((calculated-round(line.amount))*100);
+   if(Math.abs(diffCents)>X3_MAX_ROUNDING_CENTS)errors.push(`Montant PDF ${centAmount(line.amount)} € différent du calcul Sage ${centAmount(calculated)} € pour ${line.product} / ${line.unite} : écart supérieur à 0,05 €.`);
+   else if(diffCents!==0)warnings.push(`${line.product} / ${line.unite} : écart d'arrondi ${centAmount(diffCents/100)} €, prix unitaire ajusté au montant PDF.`);
+  }
+  const unitPrice=Number(x3UnitPrice(line.amount/line.quantity));
   if(round(line.quantity*unitPrice)!==round(line.amount))errors.push(`Montant PDF ${centAmount(line.amount)} € différent du calcul Sage ${centAmount(round(line.quantity*unitPrice))} € pour ${line.product} / ${line.unite} : vérification nécessaire.`);
   line.unitPrice=unitPrice;
  }
  const header=['E',site.site,'FASPS','',date,'1000001186','F01','4','1000001186',date,'VIR30',number,description,'EUR','1','FRA','1','',centAmount(ht),centAmount(ht),centAmount(tva),'SA','SC','RC','PRO','','','',''].join(';');
  const details=[...groups.values()].map((line,i)=>['L',String((i+1)*1000),line.product,String(line.quantity),line.unit,line.unitPrice===undefined?'':x3UnitPrice(line.unitPrice),'1',line.tax].join(';'));
- return {text:[header,...details,'L;'].join('\r\n'),errors,valid:errors.length===0};
+ return {text:[header,...details,'L;'].join('\r\n'),errors,warnings,valid:errors.length===0};
 }

@@ -196,7 +196,7 @@ test('code TVA des lignes articles suit les taux 20 %, 10 % et 5,5 %',()=>{
  assert.equal(invoiceAtRate('5,50','5,50','105,50').lines[0].codeTva,'003');
 });
 
-test('TXT Sage X3 : entête fixe, lignes PDF séparées, CRLF et ligne finale L;',()=>{
+test('TXT Sage X3 : entête fixe, regroupement des articles, CRLF et ligne finale L;',()=>{
  const inv=buildInvoice([[
   R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
   R([40,'11,14'],[300,'20,00'],[400,'2,23'],[500,'13,37']),
@@ -211,26 +211,26 @@ test('TXT Sage X3 : entête fixe, lignes PDF séparées, CRLF et ligne finale L;
  const result=toX3Txt(inv);
  assert.equal(result.valid,true,result.errors.join('; '));
  const lines=result.text.split('\r\n');
- assert.equal(lines.length,6);
+ assert.equal(lines.length,5);
  assert.equal(lines[0],'E;SIEGE;FASPS;;20261030;1000001186;F01;4;1000001186;20261030;VIR30;2603901-331578;Tenues Elis St Cesaire Novembre;EUR;1;FRA;1;;11.14;11.14;2.23;SA;SC;RC;PRO;;;;');
  assert.deepEqual(lines.slice(1),[
-  'L;1000;A001739;2;U02;1.608760;1;001',
-  'L;2000;A001739;3;U02;1.608760;1;001',
-  'L;3000;A001433;1;U02;1.391360;1;001',
-  'L;4000;A001432;1;U02;1.695720;1;001',
+  'L;1000;A001739;5;U02;1.610000;1;001',
+  'L;2000;A001433;1;U02;1.390000;1;001',
+  'L;3000;A001432;1;U02;1.700000;1;001',
   'L;',
  ]);
  assert.equal(result.text.endsWith('\r\n'),false);
 });
 
-test('TXT Sage X3 : Bouzigues conserve les quatre arrondis par taille du PDF',()=>{
+test('TXT Sage X3 : Bouzigues regroupe les blouses non consécutives au montant du PDF',()=>{
  const inv=buildInvoice([[
   R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
-  R([40,'15,29'],[300,'20,00'],[400,'3,06'],[500,'18,35']),
+  R([40,'16,99'],[300,'20,00'],[400,'3,40'],[500,'20,39']),
   R([40,'Abonnement Habillement Service Groupé Mensuel']),
   ...unitHead('218380','AIDER - BOUZIGUES'),
   hab('Blouse H ML Normandie Blc PC','00',3,'0,320','4,17'),
   hab('Blouse H ML Normandie Blc PC','04',3,'0,320','4,17'),
+  hab('Tunique F Trendy bl canard CP','L',1,'0,390','1,70'),
   hab('Blouse H ML Normandie Blc PC','02',2,'0,320','2,78'),
   hab('Blouse H ML Normandie Blc PC','01',3,'0,320','4,17'),
  ]]);
@@ -238,12 +238,11 @@ test('TXT Sage X3 : Bouzigues conserve les quatre arrondis par taille du PDF',()
  assert.equal(result.valid,true,result.errors.join('; '));
  const lines=result.text.split('\r\n').slice(1,-1);
  assert.deepEqual(lines,[
-  'L;1000;A001433;3;U04;1.391360;1;001',
-  'L;2000;A001433;3;U04;1.391360;1;001',
-  'L;3000;A001433;2;U04;1.391360;1;001',
-  'L;4000;A001433;3;U04;1.391360;1;001',
+  'L;1000;A001433;11;U04;1.390000;1;001',
+  'L;2000;A001432;1;U04;1.700000;1;001',
  ]);
- assert.equal(lines.reduce((sum,line)=>{const [, , ,qty,,price]=line.split(';');return sum+Math.round(Number(qty)*Number(price)*100)},0),1529);
+ assert.equal(Math.round(11*Number(lines[0].split(';')[5])*100),1529);
+ assert.ok(result.warnings.some(w=>w.includes('A001433')&&w.includes('0.01')));
 });
 
 test('TXT Sage X3 : coefficient du PDF et prix hebdomadaire propres à chaque ligne',()=>{
@@ -264,6 +263,24 @@ test('TXT Sage X3 : coefficient du PDF et prix hebdomadaire propres à chaque li
  assert.ok(toX3Txt(inv).errors.some(e=>e.includes('Prix hebdomadaire ou coefficient manquant')));
 });
 
+test('TXT Sage X3 : unités différentes partageant un code restent distinctes',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'2,78'],[300,'20,00'],[400,'0,56'],[500,'3,34']),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  ...unitHead('218253','AIDER - MONTPELLIER FEMMES'),
+  hab('Blouse H ML Normandie Blc PC','00',1,'0,320','1,39'),
+  ...unitHead('218254','AIDER - MONTPELLIER HOMMES'),
+  hab('Blouse H ML Normandie Blc PC','00',1,'0,320','1,39'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,true,result.errors.join('; '));
+ assert.deepEqual(result.text.split('\r\n').slice(1,-1),[
+  'L;1000;A001433;1;U02;1.390000;1;001',
+  'L;2000;A001433;1;U02;1.390000;1;001',
+ ]);
+});
+
 test('TXT Sage X3 bloque si le calcul mensuel diffère du montant PDF',()=>{
  const inv=buildInvoice([[
   R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
@@ -274,7 +291,37 @@ test('TXT Sage X3 bloque si le calcul mensuel diffère du montant PDF',()=>{
  ]]);
  const result=toX3Txt(inv);
  assert.equal(result.valid,false);
- assert.ok(result.errors.some(e=>e.includes('Montant PDF 4.00')&&e.includes('calcul Sage 4.17')));
+ assert.ok(result.errors.some(e=>e.includes('écart')&&e.includes('0,05')));
+});
+
+test('TXT Sage X3 : limite de cinq centimes dans les deux sens',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'4,17'],[300,'20,00'],[400,'0,83'],[500,'5,00']),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  ...unitHead('218380','AIDER - BOUZIGUES'),
+  hab('Blouse H ML Normandie Blc PC','00',3,'0,320','4,17'),
+ ]]);
+ for(const [amount,allowed] of [[4.12,true],[4.22,true],[4.11,false],[4.23,false]]){
+  inv.lines[0].montant=amount;inv.ht=amount;
+  const result=toX3Txt(inv);
+  assert.equal(result.valid,allowed,`${amount}: ${result.errors.join('; ')}`);
+  if(allowed){assert.equal(Math.round(Number(result.text.split('\r\n')[1].split(';')[5])*300),Math.round(amount*100));assert.ok(result.warnings.length)}
+ }
+});
+
+test('TXT Sage X3 : écarts de lignes opposés ne masquent pas un problème',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'8,34'],[300,'20,00'],[400,'1,67'],[500,'10,01']),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  ...unitHead('218380','AIDER - BOUZIGUES'),
+  hab('Blouse H ML Normandie Blc PC','00',3,'0,320','4,23'),
+  hab('Blouse H ML Normandie Blc PC','01',3,'0,320','4,11'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,false);
+ assert.equal(result.errors.filter(e=>e.includes('Ligne PDF')).length,2);
 });
 
 test('TXT Sage X3 : couverture conserve le sous-total PDF après ajustement',()=>{
