@@ -37,7 +37,7 @@ function download(blob,name){
 }
 
 export function initIndexation(invoices){
- let current=-1,pageNumber=1,zoom=1.25,renderVersion=0,adding=false,selected=null,busy=false;
+ let current=-1,pageNumber=1,zoom=1.25,renderVersion=0,revision=0,adding=false,selected=null,busy=false;
  const state=inv=>inv.indexation||(inv.indexation={code:'',annotations:[]});
  const error=i=>codeError(state(invoices[i]).code,invoices.filter((_,j)=>j!==i).map(inv=>state(inv).code).filter(Boolean));
  const snapshot=inv=>({invoice:inv,code:state(inv).code.trim(),annotations:state(inv).annotations.map(a=>({...a}))});
@@ -112,17 +112,20 @@ export function initIndexation(invoices){
   if(busy||current<0)return;
   const indices=all?invoices.map((_,i)=>i).filter(i=>!error(i)):[current];
   if(!indices.length||indices.some(i=>error(i))){message('Vérifiez les codes Sage avant le téléchargement.',true);return}
-  const items=indices.map(i=>snapshot(invoices[i]));busy=true;refresh();message('Préparation des PDF…');
+  const items=indices.map(i=>snapshot(invoices[i])),startRevision=revision;busy=true;refresh();message('Préparation des PDF…');
   try{
    const pdfLib=await loadScript(new URL('./vendor/pdf-lib.min.js',import.meta.url).href,'PDFLib');
    if(all){
     const JSZip=await loadScript(new URL('./vendor/jszip.min.js',import.meta.url).href,'JSZip');
     const zip=new JSZip();
     for(const item of items)zip.file(item.code+'.pdf',await makeIndexedPdf(item.invoice,item.annotations,pdfLib));
-    download(await zip.generateAsync({type:'blob'}),'factures_indexees.zip');
+    const blob=await zip.generateAsync({type:'blob'});
+    if(revision!==startRevision)throw Error('Une facture a été retirée pendant la préparation. Relancez le téléchargement.');
+    download(blob,'factures_indexees.zip');
     message(`${items.length} PDF indexé(s) téléchargé(s). ${invoices.length-items.length} facture(s) non indexée(s) exclue(s).`);
    }else{
     const item=items[0],bytes=await makeIndexedPdf(item.invoice,item.annotations,pdfLib);
+    if(revision!==startRevision)throw Error('Une facture a été retirée pendant la préparation. Relancez le téléchargement.');
     download(new Blob([bytes],{type:'application/pdf'}),item.code+'.pdf');message('PDF indexé téléchargé.');
    }
   }catch(err){message('Téléchargement impossible : '+err.message,true)}
@@ -140,5 +143,15 @@ export function initIndexation(invoices){
   for(const [id,on] of [['tabInvoices',!index],['tabIndex',index]]){$(id).classList.toggle('selected',on);if(on)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current')}
   if(index){if(current<0&&invoices.length)select(0);else refresh()}
  }
- return {refresh};
+ function invoiceRemoved(index){
+  revision++;
+  if(current===index){
+   if(invoices.length){select(Math.min(index,invoices.length-1));return}
+   current=-1;renderVersion++;selected=null;adding=false;
+   $('indexEditor').hidden=true;$('indexEmpty').hidden=false;$('pdfPage').replaceChildren();
+   message('');
+  }else if(current>index)current--;
+  refresh();
+ }
+ return {refresh,invoiceRemoved};
 }

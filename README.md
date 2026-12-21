@@ -9,6 +9,7 @@
 
 ## Fonctionnement actuel
 - Drag and drop de plusieurs PDF ; un badge par facture.
+- Le bouton « Retirer » supprime une facture de la session et de l'indexation après confirmation, sans effacer le fichier PDF original. Ses modifications et annotations non téléchargées sont perdues.
 - Onglet **Indexation** : liste des factures importées, compteur des codes manquants, aperçu multipage avec zoom et annotations textuelles, téléchargement individuel ou ZIP des PDF indexés. Le nom de chaque PDF est exactement le code Sage saisi ; les codes invalides ou en double bloquent leur téléchargement.
 - Les annotations sont intégrées aux PDF téléchargés ; les fichiers originaux ne sont pas modifiés. Le ZIP contient uniquement les factures avec un code valide. Vérifier les documents avant envoi en validation.
 - PDF.js inclus localement dans `assets/vendor` pour l'extraction du texte avec coordonnées.
