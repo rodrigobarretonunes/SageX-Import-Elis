@@ -37,7 +37,8 @@ function download(blob,name){
 }
 
 export function initIndexation(invoices,onChange=()=>{}){
- let current=-1,pageNumber=1,zoom=1.25,renderVersion=0,revision=0,adding=false,selected=null,busy=false;
+ let current=-1,zoom=1.25,renderVersion=0,revision=0,adding=false,selected=null,busy=false,observer=null;
+ const renderTasks=new Set();
  const state=inv=>inv.indexation||(inv.indexation={code:'',annotations:[]});
  const error=i=>codeError(state(invoices[i]).code,invoices.filter((_,j)=>j!==i).map(inv=>state(inv).code).filter(Boolean));
  const snapshot=inv=>({invoice:inv,code:state(inv).code.trim(),annotations:state(inv).annotations.map(a=>({...a}))});
@@ -56,7 +57,7 @@ export function initIndexation(invoices,onChange=()=>{}){
   onChange();
  }
  function select(i){
-  current=i;pageNumber=1;selected=null;adding=false;
+  current=i;selected=null;adding=false;
   $('sageCode').value=state(invoices[i]).code;
   $('addText').setAttribute('aria-pressed','false');$('removeText').disabled=true;
   message('');refresh();
@@ -65,45 +66,75 @@ export function initIndexation(invoices,onChange=()=>{}){
   selected=annotation;$('removeText').disabled=false;
   for(const input of $('pdfPage').querySelectorAll('input'))input.classList.toggle('chosen',input._annotation===annotation);
  }
- async function renderPage(){
-  const version=++renderVersion;
+ function addAnnotation(container,a,scale){
+  const input=document.createElement('input');input.type='text';input.className='pdf-annotation';input._annotation=a;
+  input.setAttribute('aria-label','Annotation page '+a.page);input.value=a.text;
+  input.style.left=(a.x*scale)+'px';input.style.top=(a.y*scale)+'px';input.style.fontSize=(FONT_SIZE*scale)+'px';input.style.height=(FONT_SIZE*1.25*scale)+'px';
+  const size=()=>{input.style.width=Math.max(100*scale,(input.value.length+2)*FONT_SIZE*.65*scale)+'px'};
+  size();input.addEventListener('input',()=>{a.text=input.value;size()});input.addEventListener('focus',()=>selectText(a));
+  input.addEventListener('click',e=>e.stopPropagation());container.append(input);
+  if(selected===a){input.classList.add('chosen');if(a.text==='')input.focus()}
+ }
+ function stopRendering(){
+  renderVersion++;observer?.disconnect();observer=null;
+  for(const task of renderTasks)task.cancel();
+  renderTasks.clear();
+ }
+ async function renderDocument(scrollRatio=0){
+  stopRendering();
+  const version=renderVersion;
   if(current<0)return;
-  const inv=invoices[current],number=pageNumber;
-  $('pageCount').textContent=`${number} / ${inv.pdf.numPages}`;
-  $('zoomLabel').textContent=Math.round(zoom*100)+' %';
-  $('prevPage').disabled=number===1;$('nextPage').disabled=number===inv.pdf.numPages;
-  $('zoomOut').disabled=zoom<=.5;$('zoomIn').disabled=zoom>=2.5;
-  const container=$('pdfPage');container.replaceChildren();container.classList.toggle('adding',adding);
+  const inv=invoices[current],scale=zoom,container=$('pdfPage'),scroll=$('pdfScroll');
+  container.replaceChildren();container.classList.toggle('adding',adding);
+  $('pageCount').textContent=`${inv.pdf.numPages} page(s)`;
+  $('zoomLabel').textContent=Math.round(scale*100)+' %';
+  $('zoomOut').disabled=scale<=.5;$('zoomIn').disabled=scale>=2.5;
+  $('pdfStatus').textContent='';
+  async function renderVisible(item){
+   if(item.started||version!==renderVersion)return;
+   item.started=true;
+   try{
+    const outputScale=Math.min(window.devicePixelRatio||1,2),canvas=document.createElement('canvas');
+    canvas.width=Math.ceil(item.viewport.width*outputScale);canvas.height=Math.ceil(item.viewport.height*outputScale);
+    canvas.style.width=item.viewport.width+'px';canvas.style.height=item.viewport.height+'px';
+    item.container.prepend(canvas);
+    const task=item.page.render({canvasContext:canvas.getContext('2d'),viewport:item.viewport,transform:outputScale===1?null:[outputScale,0,0,outputScale,0,0]});
+    renderTasks.add(task);
+    try{await task.promise}finally{renderTasks.delete(task)}
+    if(version!==renderVersion)return;
+    for(const a of state(inv).annotations.filter(a=>a.page===item.number))addAnnotation(item.container,a,scale);
+    item.container.dataset.ready='true';
+   }catch(err){if(version===renderVersion)$('pdfStatus').textContent=`Impossible d’afficher la page ${item.number} : ${err.message}`}
+  }
+  const items=new Map();
+  if('IntersectionObserver' in window)observer=new IntersectionObserver(entries=>{
+   for(const entry of entries)if(entry.isIntersecting){observer?.unobserve(entry.target);renderVisible(items.get(entry.target))}
+  },{root:scroll,rootMargin:'600px 0px'});
   try{
-   const page=await inv.pdf.getPage(number);if(version!==renderVersion)return;
-   const viewport=page.getViewport({scale:zoom}),outputScale=Math.min(window.devicePixelRatio||1,2);
-   const canvas=document.createElement('canvas');canvas.width=Math.ceil(viewport.width*outputScale);canvas.height=Math.ceil(viewport.height*outputScale);
-   canvas.style.width=viewport.width+'px';canvas.style.height=viewport.height+'px';
-   container.style.width=viewport.width+'px';container.style.height=viewport.height+'px';container.append(canvas);
-   await page.render({canvasContext:canvas.getContext('2d'),viewport,transform:outputScale===1?null:[outputScale,0,0,outputScale,0,0]}).promise;
-   if(version!==renderVersion)return;
-   for(const a of state(inv).annotations.filter(a=>a.page===number)){
-    const input=document.createElement('input');input.type='text';input.className='pdf-annotation';input._annotation=a;
-    input.setAttribute('aria-label','Annotation page '+number);input.value=a.text;
-    input.style.left=(a.x*zoom)+'px';input.style.top=(a.y*zoom)+'px';input.style.fontSize=(FONT_SIZE*zoom)+'px';input.style.height=(FONT_SIZE*1.25*zoom)+'px';
-    const size=()=>{input.style.width=Math.max(100*zoom,(input.value.length+2)*FONT_SIZE*.65*zoom)+'px'};
-    size();input.addEventListener('input',()=>{a.text=input.value;size()});input.addEventListener('focus',()=>selectText(a));
-    input.addEventListener('click',e=>e.stopPropagation());container.append(input);
-    if(selected===a){input.classList.add('chosen');if(a.text==='')input.focus()}
+   for(let number=1;number<=inv.pdf.numPages;number++){
+    const page=await inv.pdf.getPage(number);if(version!==renderVersion)return;
+    const viewport=page.getViewport({scale}),pageContainer=document.createElement('div');
+    pageContainer.className='pdf-page';pageContainer.dataset.page=String(number);
+    pageContainer.style.width=viewport.width+'px';pageContainer.style.height=viewport.height+'px';
+    const item={page,number,viewport,container:pageContainer,started:false};
+    items.set(pageContainer,item);container.append(pageContainer);
+    if(observer)observer.observe(pageContainer);else renderVisible(item);
    }
-  }catch(err){if(version===renderVersion)$('pdfStatus').textContent='Impossible d’afficher le PDF : '+err.message}
+   if(version===renderVersion)scroll.scrollTop=scrollRatio*Math.max(0,scroll.scrollHeight-scroll.clientHeight);
+  }catch(err){if(version===renderVersion)$('pdfStatus').textContent='Impossible de préparer le PDF : '+err.message}
  }
  $('pdfPage').addEventListener('click',e=>{
   if(!adding||current<0||e.target.tagName==='INPUT')return;
-  const rect=$('pdfPage').getBoundingClientRect();
-  const a={page:pageNumber,x:(e.clientX-rect.left)/zoom,y:(e.clientY-rect.top)/zoom,text:''};
-  state(invoices[current]).annotations.push(a);selected=a;adding=false;$('addText').setAttribute('aria-pressed','false');$('removeText').disabled=false;renderPage();
+  const page=e.target.closest('.pdf-page');if(!page||page.dataset.ready!=='true')return;
+  const rect=page.getBoundingClientRect();
+  const a={page:Number(page.dataset.page),x:(e.clientX-rect.left)/zoom,y:(e.clientY-rect.top)/zoom,text:''};
+  state(invoices[current]).annotations.push(a);selected=a;adding=false;$('addText').setAttribute('aria-pressed','false');$('removeText').disabled=false;
+  $('pdfPage').classList.remove('adding');addAnnotation(page,a,zoom);
  });
  $('addText').addEventListener('click',()=>{adding=!adding;$('addText').setAttribute('aria-pressed',String(adding));$('pdfPage').classList.toggle('adding',adding)});
- $('removeText').addEventListener('click',()=>{if(current<0||!selected)return;const annotations=state(invoices[current]).annotations;annotations.splice(annotations.indexOf(selected),1);selected=null;$('removeText').disabled=true;renderPage()});
+ $('removeText').addEventListener('click',()=>{if(current<0||!selected)return;const annotations=state(invoices[current]).annotations;annotations.splice(annotations.indexOf(selected),1);for(const input of $('pdfPage').querySelectorAll('input'))if(input._annotation===selected)input.remove();selected=null;$('removeText').disabled=true});
  $('sageCode').addEventListener('input',()=>{if(current<0)return;state(invoices[current]).code=$('sageCode').value;const issue=error(current);message(state(invoices[current]).code.trim()&&issue?issue:'',Boolean(state(invoices[current]).code.trim()&&issue));refresh()});
- for(const [id,delta] of [['prevPage',-1],['nextPage',1]])$(id).addEventListener('click',()=>{pageNumber+=delta;selected=null;$('removeText').disabled=true;renderPage()});
- for(const [id,delta] of [['zoomOut',-.25],['zoomIn',.25]])$(id).addEventListener('click',()=>{zoom=Math.max(.5,Math.min(2.5,zoom+delta));renderPage()});
+ for(const [id,delta] of [['zoomOut',-.25],['zoomIn',.25]])$(id).addEventListener('click',()=>{const scroll=$('pdfScroll'),range=scroll.scrollHeight-scroll.clientHeight,ratio=range>0?scroll.scrollTop/range:0;zoom=Math.max(.5,Math.min(2.5,zoom+delta));renderDocument(ratio)});
  async function runDownload(all){
   if(busy||(!all&&current<0))return;
   const indices=all?invoices.map((_,i)=>i).filter(i=>!error(i)):[current];
@@ -129,8 +160,8 @@ export function initIndexation(invoices,onChange=()=>{}){
  }
  $('indexDownload').addEventListener('click',()=>runDownload(false));
  $('downloadAll').addEventListener('click',()=>runDownload(true));
- $('showPDF').addEventListener('click',()=>{if(current<0)return;$('pdfStatus').textContent='';$('pdfBackdrop').hidden=false;renderPage()});
- const closePdf=()=>{$('pdfBackdrop').hidden=true;renderVersion++};
+ $('showPDF').addEventListener('click',()=>{if(current<0)return;$('pdfBackdrop').hidden=false;renderDocument()});
+ const closePdf=()=>{$('pdfBackdrop').hidden=true;stopRendering();$('pdfPage').replaceChildren()};
  $('closePdf').addEventListener('click',closePdf);
  $('pdfBackdrop').addEventListener('click',e=>{if(e.target===$('pdfBackdrop'))closePdf()});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('pdfBackdrop').hidden){e.stopImmediatePropagation();closePdf()}},true);
@@ -140,7 +171,7 @@ export function initIndexation(invoices,onChange=()=>{}){
  function invoiceRemoved(index){
   revision++;
   if(current===index){
-   current=-1;renderVersion++;selected=null;adding=false;
+   current=-1;stopRendering();selected=null;adding=false;
    $('pdfBackdrop').hidden=true;$('pdfPage').replaceChildren();
    message('');
   }else if(current>index)current--;

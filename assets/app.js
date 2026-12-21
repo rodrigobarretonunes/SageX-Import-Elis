@@ -1,6 +1,6 @@
 import {round,validateInvoice,toCsv,toX3Txt} from './extract.js?v=20261221-5';
 import {unitPairs,tariffs,unitCode} from './data.js';
-import {initIndexation} from './indexation.js?v=20261221-4';
+import {initIndexation} from './indexation.js?v=20261221-6';
 import {loadScript} from './load-script.js';
 import {collectTxt} from './bulk-txt.js?v=20261221-5';
 // parser.js (PDF.js) est chargé à la demande : son échec ne doit pas empêcher l'initialisation de l'interface.
