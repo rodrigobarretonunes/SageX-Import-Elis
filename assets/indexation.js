@@ -1,3 +1,4 @@
+import {loadScript} from './load-script.js';
 const $=id=>document.getElementById(id);
 const FONT_SIZE=12;
 
@@ -113,14 +114,15 @@ export function initIndexation(invoices){
   if(!indices.length||indices.some(i=>error(i))){message('Vérifiez les codes Sage avant le téléchargement.',true);return}
   const items=indices.map(i=>snapshot(invoices[i]));busy=true;refresh();message('Préparation des PDF…');
   try{
-   if(!window.PDFLib||!window.JSZip)throw Error('Bibliothèques PDF ou ZIP indisponibles. Rechargez la page.');
+   const pdfLib=await loadScript(new URL('./vendor/pdf-lib.min.js',import.meta.url).href,'PDFLib');
    if(all){
-    const zip=new window.JSZip();
-    for(const item of items)zip.file(item.code+'.pdf',await makeIndexedPdf(item.invoice,item.annotations,window.PDFLib));
+    const JSZip=await loadScript(new URL('./vendor/jszip.min.js',import.meta.url).href,'JSZip');
+    const zip=new JSZip();
+    for(const item of items)zip.file(item.code+'.pdf',await makeIndexedPdf(item.invoice,item.annotations,pdfLib));
     download(await zip.generateAsync({type:'blob'}),'factures_indexees.zip');
     message(`${items.length} PDF indexé(s) téléchargé(s). ${invoices.length-items.length} facture(s) non indexée(s) exclue(s).`);
    }else{
-    const item=items[0],bytes=await makeIndexedPdf(item.invoice,item.annotations,window.PDFLib);
+    const item=items[0],bytes=await makeIndexedPdf(item.invoice,item.annotations,pdfLib);
     download(new Blob([bytes],{type:'application/pdf'}),item.code+'.pdf');message('PDF indexé téléchargé.');
    }
   }catch(err){message('Téléchargement impossible : '+err.message,true)}

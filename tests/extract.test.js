@@ -11,10 +11,10 @@ const build=()=>buildInvoice(invoicePages());
 test('index.html charge un script dont tous les imports existent (sensible à la casse)',()=>{
  const root=path.resolve(import.meta.dirname,'..');
  const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
- const entry=html.match(/<script type="module" src="([^"]+)"/)[1];
+ const entry=html.match(/<script type="module" src="([^"]+)"/)[1].split('?')[0];
  const seen=new Set();
  const visit=f=>{if(seen.has(f)||f.includes('vendor'))return;seen.add(f);assert.ok(fs.readdirSync(path.dirname(f)).includes(path.basename(f)),'fichier manquant : '+f);
-  for(const m of fs.readFileSync(f,'utf8').matchAll(/(?:from\s*|import\()\s*'(\.[^']+)'/g))visit(path.resolve(path.dirname(f),m[1]))};
+  for(const m of fs.readFileSync(f,'utf8').matchAll(/(?:from\s*|import\()\s*'(\.[^']+)'/g))visit(path.resolve(path.dirname(f),m[1].split('?')[0]))};
  visit(path.join(root,entry));
  for(const id of ['drop','files','cards','progress','preview','exportX3'])assert.ok(html.includes(`id="${id}"`));
 });
