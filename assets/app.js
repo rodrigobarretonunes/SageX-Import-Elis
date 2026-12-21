@@ -1,10 +1,10 @@
-import {round,validateInvoice,toCsv,toX3Txt} from './extract.js?v=20261221-7';
+import {round,validateInvoice,toCsv,toX3Txt} from './extract.js?v=20261221-8';
 import {unitPairs,tariffs,unitCode} from './data.js';
 import {initIndexation} from './indexation.js?v=20261221-6';
 import {loadScript} from './load-script.js';
-import {collectTxt} from './bulk-txt.js?v=20261221-7';
+import {collectTxt} from './bulk-txt.js?v=20261221-8';
 // parser.js (PDF.js) est chargé à la demande : son échec ne doit pas empêcher l'initialisation de l'interface.
-let parserModule=null;const loadParser=()=>parserModule||(parserModule=import('./parser.js?v=20261221-7').catch(e=>{parserModule=null;throw e}));
+let parserModule=null;const loadParser=()=>parserModule||(parserModule=import('./parser.js?v=20261221-8').catch(e=>{parserModule=null;throw e}));
 const $=id=>document.getElementById(id);const invoices=[];let active=-1;
 const indexation=initIndexation(invoices,()=>renderCards());
 const euro=n=>Number(n||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
@@ -29,7 +29,8 @@ function renderLines(){if(active<0)return;const inv=invoices[active],selected=$(
  for(const [i,line] of visible.entries())if(line.originalMontant!==undefined){const note=document.createElement('small');note.textContent=` PDF : ${euro(line.originalMontant)}`;body.children[i].children[7].append(note)}
  const msgs=[`${inv.lines.filter(l=>l.status!=='verified').length} ligne(s) à vérifier. Survolez une pastille orange pour voir le motif.`];
  if(!target)msgs.push('⚠ Total HT PDF non identifié de façon fiable : à vérifier.');else if(!v.global.ok)msgs.push(`⚠ Écart HT ${euro(diff)} : ${v.badUnits.length?v.badUnits.length+' unité(s) non réconciliée(s) (voir ci-dessous)':'aucune unité en écart connue (lignes ou unités hors récapitulatif ?)'} ; ${diff>0?'lignes manquantes possibles':'doublons possibles'}. Ne pas exporter vers Sage sans contrôle.`);
- if(inv.lingeAllocation){const a=inv.lingeAllocation;msgs.push(`ℹ Couvertures réparties selon les quantités : articles PDF ${euro(a.original)}, mouvements ${euro(a.movements)}, total réparti ${euro(a.net)} pour ${a.quantity} pièces. Les montants par unité diffèrent du PDF.`)}
+ if(inv.lingeAllocation){const a=inv.lingeAllocation;msgs.push(`ℹ Sous-totaux de couvertures retenus : articles PDF ${euro(a.original)}, mouvements ${euro(a.movements)}, total net ${euro(a.net)} pour ${a.quantity} pièces.`+(a.shared?' Les sections communes sont réparties entre unités selon les quantités.':''))}
+ if(v.lingeControlError)msgs.push('⚠ Les lignes Linge ne correspondent plus aux sous-totaux vérifiés du PDF : réimportez la facture.');
  for(const w of inv.warnings||[])msgs.push('⚠ '+w);
  if(v.global.extrasTotal)msgs.push(`ℹ Frais ajoutés en lignes séparées avec TVA 099 (0 %) : ${v.global.extras.map(e=>e.label+' '+euro(e.amount)).join(', ')}.`);
  if(inv.avoir)msgs.push('🏷 AVOIR détecté : il est exclu de tout export.');

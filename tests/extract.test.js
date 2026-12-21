@@ -56,11 +56,11 @@ test('en-tête : montants non fiables → à vérifier, rien d\'inventé',()=>{
  assert.equal(h.ok,false);assert.equal(h.ht,0);assert.ok(h.warnings.length);
 });
 
-test('couvertures : quantités conservées et montants PDF conservés avec le rateio',()=>{
+test('couvertures : quantités et sous-totaux individuels conservés',()=>{
  const inv=build();
- for(const [u,q,a,code] of [["AIDER - CLERMONT L'HERAULT",29,63.05,'U05'],['AIDER - GRABELS UAD',18,39.13,'U07-10'],['AIDER - MONTPELLIER FEMMES',100,217.40,'U02']]){
+ for(const [u,q,a,net,code] of [["AIDER - CLERMONT L'HERAULT",29,63.05,21.05,'U05'],['AIDER - GRABELS UAD',18,39.13,35.13,'U07-10'],['AIDER - MONTPELLIER FEMMES',100,217.40,217.40,'U02']]){
   const l=find(inv,u,'linge');assert.equal(l.length,1,u);
-  assert.deepEqual([l[0].article,l[0].quantite,l[0].originalMontant,l[0].code,l[0].prix],['COUVERTURE POLAIRE AIDER',q,a,code,0.5]);
+  assert.deepEqual([l[0].article,l[0].quantite,l[0].originalMontant??l[0].montant,l[0].montant,l[0].code,l[0].prix],['COUVERTURE POLAIRE AIDER',q,a,net,code,0.5]);
  }
  assert.ok(inv.lines.every(l=>!/retrait/i.test(l.article)));
 });
@@ -81,13 +81,13 @@ test('uniformes : montants PDF conservés, tailles et zéros initiaux préservé
  assert.equal(find(inv,'AIDER - GRABELS UAD','habillement').length,1);
 });
 
-test('rateio : les écarts par unité sont expliqués et les montants PDF contrôlés',()=>{
+test('sous-totaux individuels : chaque unité correspond au récapitulatif',()=>{
  const inv=build();const by=Object.fromEntries(inv.validation.units.map(u=>[u.unit,u]));
- assert.equal(by['AIDER - MONTPELLIER FEMMES'].extracted,909.45);
- assert.equal(by["AIDER - CLERMONT L'HERAULT"].extracted,346.91);
- assert.equal(by['AIDER - GRABELS UAD'].extracted,133.5);
+ assert.equal(by['AIDER - MONTPELLIER FEMMES'].extracted,940.74);
+ assert.equal(by["AIDER - CLERMONT L'HERAULT"].extracted,313.99);
+ assert.equal(by['AIDER - GRABELS UAD'].extracted,135.13);
  assert.ok(inv.validation.units.every(u=>u.status==='ok'));
- assert.ok(inv.validation.units.find(u=>u.unit==="AIDER - CLERMONT L'HERAULT").message.includes('montant réparti'));
+ assert.equal(inv.lingeAllocation.shared,false);
 });
 
 test('rateio réconcilie le total global',()=>{
@@ -103,10 +103,10 @@ test('écart : seule l\'unité concernée est signalée, valeurs inchangées',()
  pages[2]=pages[2].filter(r=>!r.text.startsWith('Tunique H Trendy blc PC 4X'));
  const inv=buildInvoice(pages);const bad=inv.validation.badUnits;
  assert.deepEqual(bad.map(u=>u.unit),['AIDER - MONTPELLIER FEMMES']);
- assert.equal(bad[0].diff,370.43);assert.match(bad[0].message,/manquantes/);
+ assert.equal(bad[0].diff,339.14);assert.match(bad[0].message,/manquantes/);
  assert.equal(inv.validation.validated,false);
  assert.ok(inv.lines.filter(l=>l.unite!=='AIDER - MONTPELLIER FEMMES').every(l=>l.status==='verified'||l.note));
- assert.equal(find(inv,'AIDER - MONTPELLIER FEMMES','linge')[0].originalMontant,217.40);
+ assert.equal(find(inv,'AIDER - MONTPELLIER FEMMES','linge')[0].montant,217.40);
 });
 
 test('doublon : écart négatif signalé comme doublon possible',()=>{
@@ -123,9 +123,9 @@ test('sous-total Linge : conserver les montants article, sans créer de montant 
 
 test('calcul mensuel : contrôle le montant de la ligne article, indépendamment du sous-total net',()=>{
  const l=build().lines.find(l=>l.unite==="AIDER - CLERMONT L'HERAULT"&&l.section==='linge');
- assert.equal(l.originalMontant,63.05);assert.equal(l.status,'verified');assert.match(l.note,/Rateio/);
+ assert.equal(l.originalMontant,63.05);assert.equal(l.status,'verified');assert.match(l.note,/Sous-total/);
  assert.equal(build().validation.global.diff,0);
- const ok=build().lines.find(l=>l.unite==='AIDER - MONTPELLIER FEMMES'&&l.section==='linge');assert.match(ok.note,/Rateio/);
+ const ok=build().lines.find(l=>l.unite==='AIDER - MONTPELLIER FEMMES'&&l.section==='linge');assert.equal(ok.montant,217.40);assert.equal(ok.originalMontant,undefined);
 });
 
 test('unités partageant U02 restent distinctes',()=>{
@@ -160,6 +160,53 @@ test('sous-total Linge unique pour toute la section : montant par unité reconst
  ]];
  const ls=buildInvoice(pages).lines.filter(l=>l.section==='linge');
  assert.deepEqual(ls.map(l=>[l.quantite,l.originalMontant,l.montant]),[[29,63.05,34.66],[18,39.13,21.52]]);
+});
+
+test('sections locales et commune : seul le sous-total commun est réparti',()=>{
+ const inv=buildInvoice([[
+  ...unitHead('218252',"AIDER - CLERMONT L'HERAULT"),R([40,'Abonnement Linge Service Mensuel']),
+  blanket(2,'0,500','4,35'),R([40,'Retrait'],[600,'-1,00']),R([40,'Sous total HT en EUR'],[600,'3,35']),
+  R([40,'Abonnement Linge Service Mensuel']),
+  ...unitHead('218273','AIDER PERPIGNAN - U22'),blanket(2,'0,500','4,35'),R([40,'Retrait'],[600,'-3,00']),
+  ...unitHead('218278','AIDER LE BOULOU - U21'),blanket(4,'0,500','8,70'),R([40,'Sous total HT en EUR'],[600,'10,05']),
+ ]]);
+ assert.equal(inv.lingeAllocationError,false);
+ assert.deepEqual(inv.lines.map(l=>[l.quantite,l.montant,l.sharedLingeAllocation]),[[2,3.35,false],[2,3.35,true],[4,6.70,true]]);
+});
+
+test('sous-totaux locaux incohérents ne se compensent pas entre sections',()=>{
+ const pages=invoicePages();
+ const first=pages[1].findIndex(r=>r.text.includes('Sous total HT en EUR')&&r.text.includes('21,05'));
+ const last=pages[2].findIndex(r=>r.text.includes('Sous total HT en EUR')&&r.text.includes('35,13'));
+ pages[1][first]=R([40,'Sous total HT en EUR'],[600,'22,05']);
+ pages[2][last]=R([40,'Sous total HT en EUR'],[600,'34,13']);
+ const inv=buildInvoice(pages);
+ assert.equal(inv.lingeAllocationError,true);
+ assert.equal(toX3Txt(inv).valid,false);
+});
+
+test('sous-total manquant ne peut pas être associé à la section suivante',()=>{
+ const inv=buildInvoice([[
+  R([40,'Abonnement Linge Service Mensuel']),
+  ...unitHead('218273','AIDER PERPIGNAN - U22'),blanket(2,'0,500','4,35'),
+  R([40,'Retrait'],[600,'-1,00']),R([40,'Sous total HT en EUR']),
+  ...unitHead('218278','AIDER LE BOULOU - U21'),blanket(4,'0,500','8,70'),
+  R([40,'Sous total HT en EUR'],[600,'12,05']),
+ ]]);
+ assert.equal(inv.lingeAllocationError,true);
+ assert.equal(toX3Txt(inv).valid,false);
+});
+
+test('modifications ou suppressions de lignes ne peuvent pas masquer les sous-totaux contrôlés',()=>{
+ const inv=build();
+ const first=find(inv,"AIDER - CLERMONT L'HERAULT",'linge')[0];
+ const second=find(inv,'AIDER - MONTPELLIER FEMMES','linge')[0];
+ first.montant+=1;second.montant-=1;
+ assert.equal(validateInvoice(inv).lingeControlError,true);
+ assert.equal(validateInvoice(inv).exportable,false);
+ const another=build();
+ another.lines.splice(another.lines.findIndex(l=>l.section==='linge'),1);
+ assert.equal(validateInvoice(another).lingeControlError,true);
 });
 
 test('frais annexes : ligne distincte, code TVA 099 et HT contrôlé selon le montant facturé',()=>{
@@ -339,7 +386,7 @@ test('TXT Sage X3 : couverture utilise le montant net réparti',()=>{
  const result=toX3Txt(inv);
  assert.equal(result.valid,true,result.errors.join('; '));
  assert.ok(result.text.includes('L;1000;A000820;29;U05;0.725862;1;001'));
- assert.ok(result.warnings.some(w=>w.includes('Rateio Linge')));
+ assert.ok(result.warnings.some(w=>w.includes('Sous-totaux Linge')));
 });
 
 test('TXT Sage X3 : rateio bloque sans sous-total Linge même si le total global correspond',()=>{
@@ -355,7 +402,7 @@ test('TXT Sage X3 : rateio bloque sans sous-total Linge même si le total global
  ]]);
  const result=toX3Txt(inv);
  assert.equal(result.valid,false);
- assert.ok(result.errors.some(e=>e.includes('Rateio Linge impossible')));
+ assert.ok(result.errors.some(e=>e.includes('Traitement Linge impossible')));
  assert.equal(inv.lines.find(l=>l.unite==='AIDER PERPIGNAN - U22'&&l.section==='linge').montant,54.35);
  assert.equal(inv.ignoredLingeMovements,-154);
  assert.equal(inv.validation.global.extracted,163.05);
@@ -399,7 +446,7 @@ test('rateio bloque mouvements incomplets, sous-total incohérent, négatif ou t
   make(R([40,'Retrait'],[600,'-154,00']), '30,79','0,600','130,44'),
  ]){
   assert.equal(inv.lingeAllocation,null);
-  assert.ok(toX3Txt(inv).errors.some(e=>e.includes('Rateio Linge impossible')));
+  assert.ok(toX3Txt(inv).errors.some(e=>e.includes('Traitement Linge impossible')));
  }
 });
 
