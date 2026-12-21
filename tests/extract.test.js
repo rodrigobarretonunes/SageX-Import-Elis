@@ -196,59 +196,113 @@ test('code TVA des lignes articles suit les taux 20 %, 10 % et 5,5 %',()=>{
  assert.equal(invoiceAtRate('5,50','5,50','105,50').lines[0].codeTva,'003');
 });
 
-test('TXT Sage X3 : entête fixe, agrégation produit/unité, CRLF et ligne finale L;',()=>{
+test('TXT Sage X3 : entête fixe, lignes PDF séparées, CRLF et ligne finale L;',()=>{
  const inv=buildInvoice([[
   R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
-  R([40,'4,60'],[300,'20,00'],[400,'0,92'],[500,'5,52']),
+  R([40,'11,14'],[300,'20,00'],[400,'2,23'],[500,'13,37']),
   R([40,'Abonnement Habillement Service Groupé Mensuel']),
   ...unitHead('218253','AIDER - MONTPELLIER FEMMES'),
-  hab('Tunique F MC Pop Life blc can navy','S',2,'0,370','2,00'),
-  hab('Tunique H MC Pop Life blc bleucan','M',3,'0,370','2,58'),
-  hab('Blouse H ML Normandie Blc PC','01',1,'0,320','0,01'),
+  hab('Tunique F MC Pop Life blc can navy','S',2,'0,370','3,22'),
+  hab('Tunique H MC Pop Life blc bleucan','M',3,'0,370','4,83'),
+  hab('Blouse H ML Normandie Blc PC','01',1,'0,320','1,39'),
   ...unitHead('218254','AIDER - MONTPELLIER HOMMES'),
-  hab('Tunique H Trendy blc PC','L',1,'0,390','0,01'),
+  hab('Tunique H Trendy blc PC','L',1,'0,390','1,70'),
  ]]);
  const result=toX3Txt(inv);
  assert.equal(result.valid,true,result.errors.join('; '));
  const lines=result.text.split('\r\n');
- assert.equal(lines.length,5);
- assert.equal(lines[0],'E;SIEGE;FASPS;;20261030;1000001186;F01;4;1000001186;20261030;VIR30;2603901-331578;Tenues Elis St Cesaire Novembre;EUR;1;FRA;1;;4.60;4.60;0.92;SA;SC;RC;PRO;;;;');
+ assert.equal(lines.length,6);
+ assert.equal(lines[0],'E;SIEGE;FASPS;;20261030;1000001186;F01;4;1000001186;20261030;VIR30;2603901-331578;Tenues Elis St Cesaire Novembre;EUR;1;FRA;1;;11.14;11.14;2.23;SA;SC;RC;PRO;;;;');
  assert.deepEqual(lines.slice(1),[
-  'L;1000;A001739;5;U02;0.91600;1;001',
-  'L;2000;A001433;1;U02;0.01000;1;001',
-  'L;3000;A001432;1;U02;0.01000;1;001',
+  'L;1000;A001739;2;U02;1.608760;1;001',
+  'L;2000;A001739;3;U02;1.608760;1;001',
+  'L;3000;A001433;1;U02;1.391360;1;001',
+  'L;4000;A001432;1;U02;1.695720;1;001',
   'L;',
  ]);
  assert.equal(result.text.endsWith('\r\n'),false);
 });
 
-test('TXT Sage X3: prix net = montant total divisé par quantité, pas le total répété comme prix',()=>{
+test('TXT Sage X3 : Bouzigues conserve les quatre arrondis par taille du PDF',()=>{
  const inv=buildInvoice([[
   R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
-  R([40,'168,19'],[300,'20,00'],[400,'33,64'],[500,'201,83']),
+  R([40,'15,29'],[300,'20,00'],[400,'3,06'],[500,'18,35']),
   R([40,'Abonnement Habillement Service Groupé Mensuel']),
-  ...unitHead('218253','AIDER - MONTPELLIER FEMMES'),
-  hab('Tunique F MC Pop Life blc can navy','S',11,'0,390','168,19'),
+  ...unitHead('218380','AIDER - BOUZIGUES'),
+  hab('Blouse H ML Normandie Blc PC','00',3,'0,320','4,17'),
+  hab('Blouse H ML Normandie Blc PC','04',3,'0,320','4,17'),
+  hab('Blouse H ML Normandie Blc PC','02',2,'0,320','2,78'),
+  hab('Blouse H ML Normandie Blc PC','01',3,'0,320','4,17'),
  ]]);
  const result=toX3Txt(inv);
  assert.equal(result.valid,true,result.errors.join('; '));
- const line=result.text.split('\r\n')[1];
- assert.equal(line,'L;1000;A001739;11;U02;15.29000;1;001');
- const [, , , qty, , netPrice]=line.split(';');
- assert.equal(Math.round(Number(qty)*Number(netPrice)*100)/100,168.19);
+ const lines=result.text.split('\r\n').slice(1,-1);
+ assert.deepEqual(lines,[
+  'L;1000;A001433;3;U04;1.391360;1;001',
+  'L;2000;A001433;3;U04;1.391360;1;001',
+  'L;3000;A001433;2;U04;1.391360;1;001',
+  'L;4000;A001433;3;U04;1.391360;1;001',
+ ]);
+ assert.equal(lines.reduce((sum,line)=>{const [, , ,qty,,price]=line.split(';');return sum+Math.round(Number(qty)*Number(price)*100)},0),1529);
+});
+
+test('TXT Sage X3 : coefficient du PDF et prix hebdomadaire propres à chaque ligne',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'3,00'],[300,'20,00'],[400,'0,60'],[500,'3,60']),
+  R([40,'Coefficient de mensualisation entre prix et montants 5,000']),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  ...unitHead('218380','AIDER - BOUZIGUES'),
+  hab('Blouse H ML Normandie Blc PC','00',1,'0,200','1,00'),
+  hab('Blouse H ML Normandie Blc PC','01',1,'0,400','2,00'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,true,result.errors.join('; '));
+ assert.ok(result.text.includes('L;1000;A001433;1;U04;1.000000;1;001'));
+ assert.ok(result.text.includes('L;2000;A001433;1;U04;2.000000;1;001'));
+ inv.lines[0].prix=0;
+ assert.ok(toX3Txt(inv).errors.some(e=>e.includes('Prix hebdomadaire ou coefficient manquant')));
+});
+
+test('TXT Sage X3 bloque si le calcul mensuel diffère du montant PDF',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'4,00'],[300,'20,00'],[400,'0,80'],[500,'4,80']),
+  R([40,'Abonnement Habillement Service Groupé Mensuel']),
+  ...unitHead('218380','AIDER - BOUZIGUES'),
+  hab('Blouse H ML Normandie Blc PC','00',3,'0,320','4,00'),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,false);
+ assert.ok(result.errors.some(e=>e.includes('Montant PDF 4.00')&&e.includes('calcul Sage 4.17')));
+});
+
+test('TXT Sage X3 : couverture conserve le sous-total PDF après ajustement',()=>{
+ const inv=buildInvoice([[
+  R([40,'Facture N° 2603901-331578 Date de facture 30/10/2026']),
+  R([40,'21,05'],[300,'20,00'],[400,'4,21'],[500,'25,26']),
+  ...unitHead('218252',"AIDER - CLERMONT L'HERAULT"),
+  R([40,'Abonnement Linge Service Mensuel']),
+  blanket(29,'0,500','63,05'),
+  R([40,'Retrait'],[600,'-42,00']),
+  R([40,'Sous total HT en EUR'],[600,'21,05']),
+ ]]);
+ const result=toX3Txt(inv);
+ assert.equal(result.valid,true,result.errors.join('; '));
+ assert.ok(result.text.includes('L;1000;A000820;29;U05;0.725862;1;001'));
 });
 
 test('TXT Sage X3: despesas globais repartidas igualmente entre unidades e linhas mantidas distintas',()=>{
  const inv=buildInvoice([[
   R([40,'Facture N° 2605101-602289 Date de facture 30/10/2026']),
-  R([40,'5,00'],[300,'20,00'],[400,'1,00'],[500,'6,00']),
+  R([40,'6,40'],[300,'20,00'],[400,'1,28'],[500,'7,68']),
   R([40,'Frais impression papier 3,00']),
   R([40,'Frais de recouvrement 40,00']),
   R([40,'Abonnement Habillement Service Groupé Mensuel']),
   ...unitHead('218252','AIDER 1'),
-  hab('Tunique F Trendy bl canard CP','L',1,'0,390','1,00'),
+  hab('Tunique F Trendy bl canard CP','L',1,'0,390','1,70'),
   ...unitHead('218059','AIDER 2'),
-  hab('Tunique H Trendy blc PC','L',1,'0,390','1,00'),
+  hab('Tunique H Trendy blc PC','L',1,'0,390','1,70'),
  ]]);
  const feeLines=inv.lines.filter(l=>l.section==='frais');
  assert.deepEqual(feeLines.map(l=>[l.unite,l.article,l.montant,l.codeTva]),[
@@ -262,19 +316,19 @@ test('TXT Sage X3: despesas globais repartidas igualmente entre unidades e linha
  const lines=result.text.split('\r\n');
  assert.equal(lines[0].split(';')[1],'SIEGE');
  assert.equal(lines[0].split(';')[12],'Tenues Elis Nimes Novembre');
- assert.ok(lines.includes('L;3000;A000821;1;U10;1.50000;1;099'));
- assert.ok(lines.includes('L;5000;A000821;1;U10;20.00000;1;099'));
- assert.ok(lines.some(l=>l.includes(';U25;1.50000;1;099')));
- assert.ok(lines.some(l=>l.includes(';U25;20.00000;1;099')));
+ assert.ok(lines.includes('L;3000;A000821;1;U10;1.500000;1;099'));
+ assert.ok(lines.includes('L;5000;A000821;1;U10;20.000000;1;099'));
+ assert.ok(lines.some(l=>l.includes(';U25;1.500000;1;099')));
+ assert.ok(lines.some(l=>l.includes(';U25;20.000000;1;099')));
 });
 
 test('TXT Sage X3: GCSHF, descrição sem mês e AVOIR sempre bloqueado',()=>{
  const inv=buildInvoice([[
   R([40,'Facture N° 2612801-316009 Date de facture 25/09/2026']),
-  R([40,'1,00'],[300,'20,00'],[400,'0,20'],[500,'1,20']),
+  R([40,'1,70'],[300,'20,00'],[400,'0,34'],[500,'2,04']),
   ...unitHead('218574','GCS HELP - FEMMES'),
   R([40,'Abonnement Habillement Service Groupé Mensuel']),
-  hab('Tunique F Trendy bl canard CP','L',1,'0,390','1,00'),
+  hab('Tunique F Trendy bl canard CP','L',1,'0,390','1,70'),
  ]]);
  const result=toX3Txt(inv);
  assert.equal(result.valid,true,result.errors.join('; '));
@@ -289,7 +343,8 @@ test('TXT Sage X3: mouvements viram transport, Pant. é pantalon e artigo sem ma
  const result=toX3Txt(inv,{number:'2612801-320410'});
  assert.ok(result.text.includes('A001434'));
  assert.ok(result.text.includes('A001431'));
- assert.equal(result.valid,true,result.errors.join('; '));
+ assert.equal(result.valid,false);
+ assert.ok(result.errors.some(e=>e.includes('Montant PDF')));
  inv.lines.push({...inv.lines[0],article:'Doudoune inconnue',quantite:1,montant:0,status:'verified'});
  const invalid=toX3Txt(inv,{number:'2612801-320410'});
  assert.equal(invalid.valid,false);

@@ -14,15 +14,16 @@
 - Champs d'en-tête, filtrage par unité, corrections manuelles, visualisation du PDF, contrôle de l'écart et export **CSV de contrôle**.
 - Le CSV conserve les colonnes existantes et ajoute `Code TVA` : `001` (20 %), `002` (10 %), `003` (5,5 %) ; les lignes séparées « Frais de recouvrement » et « Frais d'impression » utilisent `099` (0 %).
 - Les factures « AVOIR » sont identifiées par une étiquette et ne peuvent pas être exportées.
-- Le TXT Sage X3 suit le modèle fourni : en-tête `E`, lignes `L` agrégées par unité et famille d'article, champs séparés par `;`, CRLF et ligne finale `L;`. Le TXT est affiché avant téléchargement et bloqué si l'en-tête, la réconciliation ou un mapping produit/unité n'est pas fiable.
-- Pour chaque ligne Sage X3 agrégée, le prix net unitaire est calculé comme montant HT total divisé par quantité totale (5 décimales) ; le générateur vérifie que quantité × prix unitaire retrouve le montant HT avant d'autoriser l'export.
+- Le TXT Sage X3 suit le modèle fourni : en-tête `E`, lignes `L`, champs séparés par `;`, CRLF et ligne finale `L;`. Chaque ligne d'uniforme du PDF reste distincte afin de conserver l'arrondi par taille.
+- Pour les uniformes, le prix net unitaire est le prix hebdomadaire du PDF multiplié par son coefficient de mensualisation, avec 6 décimales. Le montant de chaque ligne calculé par Sage est comparé au PDF ; une différence bloque le TXT pour vérification.
+- Pour le linge, les frais et les mouvements, le montant facturé du PDF reste prioritaire et détermine le prix unitaire. Le calcul mensuel n'est pas appliqué une seconde fois.
 - Les frais globaux de recouvrement et d'impression sont répartis à parts égales entre les unités détectées ; leur code produit est `A000821` et leur code TVA `099`.
 - Référentiel des 28 noms d'unités et 13 tarifs dans `assets/data.js`.
 - OCR Tesseract.js de secours : bouton OCR page. Il requiert une connexion Internet pour charger la bibliothèque et les modèles de langue. Il produit du texte à vérifier, sans modifier automatiquement les montants.
 
 ## Limites importantes
 - **Prototype à valider** : l'extraction de certaines lignes et des couvertures peut être incomplète. Le contrôle de l'écart HT et la vérification visuelle sont obligatoires.
-- Le modèle d'import Sage X3 (POHFL2 ou autre modèle de facture) n'est pas encore confirmé : **aucun TXT Sage X3 n'est généré**.
+- Le TXT doit être vérifié dans l'environnement Sage X3 du client avant utilisation en production.
 - Aucun stockage permanent : actualiser la page efface les données de la session.
 - Les PDF non textuels nécessitent l'OCR manuel de secours ; les résultats OCR ne sont pas convertis automatiquement en lignes comptables.
 - Le tarif fourni pour Tunique F Trendy (0,37) diffère des PDF (0,39) ; le tarif PDF est prioritaire.
